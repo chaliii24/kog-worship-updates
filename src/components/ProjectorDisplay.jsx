@@ -302,20 +302,19 @@ export default function ProjectorDisplay({ currentSlide, C, aspect, config, over
   const blankSlide = !cs.text && !cs.presentation;
   // MEDIA-ONLY SLIDE: a picture (or clip) added to the service plan — `media:
   // true`, no words — is the slide's SUBJECT, not a backdrop behind lyrics.
-  // Its background therefore lives inside the picture frame, exactly like the
-  // framed card already draws it, instead of bleeding over the whole window.
-  // Without this the card and the wall disagreed on any screen whose shape is
-  // not the selected ratio: a 16:9 output on a 4:3/16:10 projector painted the
-  // photo across the WHOLE window (cropped, zoomed, running past the frame the
-  // operator saw in Live Output) while the card showed it inside a 16:9 box.
-  // Lyrics/background slides keep the historic edge-to-edge bleed.
+  // It therefore fills the OUTPUT edge to edge, exactly like a background
+  // does: the layer covers the whole viewport (never just the selected-ratio
+  // frame) and is cover-fitted, which crops the overflow instead of
+  // letterboxing it. Contain used to be the fit here and it left black bands
+  // on any picture whose own shape differs from the frame (a wide photo inside
+  // a 16:9 frame got bars top and bottom); stretch is never an option because
+  // it distorts the picture. Lyrics/background slides are unchanged.
   const mediaOnly = !!cs.media;
-  // A media-only PICTURE is fitted, never cropped: cover on a screen whose
-  // shape differs from the photo's cuts the edges off (a portrait shot becomes
-  // a strip), which is what "not fit / overflowed" looked like on the wall.
-  // Contain shows the whole picture on black, and because both surfaces read
-  // this one value the card and the wall always agree.
-  const mediaImageFit = mediaOnly ? 'contain' : bgFitCss(slideStyle.bgFit);
+  // A media-only picture/clip is cover-fitted on BOTH surfaces: the wall fills
+  // its screen and the framed card (Live Output, phone mirror, Show Builder)
+  // fills its 16:9 picture, so the operator previews the same crop the wall
+  // draws rather than a letterboxed version of it.
+  const mediaImageFit = mediaOnly ? 'cover' : bgFitCss(slideStyle.bgFit);
 
   // Dev HUD flag: read once, never subscribed — enabling it takes an output
   // restart, which is exactly right for a wall (no surprise overlays live).
@@ -546,9 +545,9 @@ export default function ProjectorDisplay({ currentSlide, C, aspect, config, over
           below letterboxes. A FRAMED card is different: it is a letterboxed
           PICTURE of the wall inside the console, so its background stays in
           the picture's frame (the card keeps its own chrome outside it).
-          A MEDIA-ONLY slide (a photo/clip from the service plan) is framed on
-          BOTH surfaces — picture, not wallpaper — so what the operator
-          approves in Live Output is what the wall draws. */}
+          A MEDIA-ONLY slide (a photo/clip from the service plan) fills the
+          whole surface on both: it is the slide, not wallpaper, and it must
+          reach the edges of the real output with no bands at all. */}
       <AnimatePresence>
         <motion.div
           key={bgKey}
@@ -558,7 +557,7 @@ export default function ProjectorDisplay({ currentSlide, C, aspect, config, over
           transition={{ duration: bgFade }}
           style={{
             position: 'absolute',
-            ...(framed || mediaOnly
+            ...(framed
               ? { left: fx, top: fy, width: fw, height: fh }
               : { inset: 0 }),
             overflow: 'hidden',
@@ -586,7 +585,7 @@ export default function ProjectorDisplay({ currentSlide, C, aspect, config, over
                   // refuse the stream and leave the card black.
                   muted={framed ? true : slideStyle.bgMuted !== false}
                   rate={Number(slideStyle.bgRate) || 1}
-                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFitCss(slideStyle.bgFit) }}
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: mediaImageFit }}
                 />
               </div>
             )}
