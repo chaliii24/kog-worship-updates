@@ -1040,6 +1040,22 @@ function pinWindowZoom(win) {
   });
 }
 
+// Installed builds have no inspector: Ctrl+Shift+I / J / C and F12 are
+// swallowed before Chromium or the application menu can act on them
+// (preventDefault here also cancels the menu's toggleDevTools role), and
+// webPreferences.devTools is off for these windows. A dev run still has
+// inspect — `npm run dev` is unpackaged.
+function lockDevToolsShortcuts(win) {
+  if (!app.isPackaged || !win || win.isDestroyed()) return;
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const key = String(input.key || '').toLowerCase();
+    if (key === 'f12') { event.preventDefault(); return; }
+    if (!(input.control || input.meta) || !input.shift) return;
+    if (key === 'i' || key === 'j' || key === 'c') event.preventDefault();
+  });
+}
+
 function createWindow() {
   // Clamp to something workable, but never to a size bigger than the screen
   // we are booting on — a min larger than the work area leaves the window
@@ -1056,8 +1072,10 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
+      devTools: !app.isPackaged,
     }
   });
+  lockDevToolsShortcuts(operatorWindow);
 
   operatorWindow.loadURL(getAppStartUrl());
 
@@ -1810,6 +1828,9 @@ function createOutputWindow(output) {
     // taskbar area is part of a projector / LED wall too).
     try { win.setBounds({ x: wx, y: wy, width: wantW, height: wantH }, false); } catch {}
   }
+
+  // A projection window must never open an inspector over the wall.
+  lockDevToolsShortcuts(win);
 
   // Sized outputs are created on top of their black underlay; the higher
   // level also keeps a smaller picture above the taskbar/desktop.

@@ -87,6 +87,7 @@ export default function CenterWorkspace() {
     selectBibleBook,
     selectBibleChapter,
     handleBibleVerseClick,
+    fireBibleSelectionLive,
     resetBibleToBooks,
     resetBibleToBook,
     openBibleTranslation,
@@ -133,49 +134,74 @@ export default function CenterWorkspace() {
     if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
   }, [activeSlideIndex]);
 
-  // Global arrow-key navigation for verse viewer
+  // Keyboard verse viewer: arrows walk the passage, Enter pushes what the
+  // caret is on (or the whole ticked selection) straight to the wall.
+  //
+  // Arrows used to require focus inside the verse list, so clicking any toolbar
+  // button in between dropped the operator back to the slide shortcuts; the
+  // App-level handler already steps aside for this tab, so widening it here is
+  // safe. Inputs keep their own keys, and a focused <button> keeps Enter (it
+  // activates the button — including Push to Display).
   React.useEffect(() => {
     if (dockTab !== 'scripture' || bibleStep !== 'verses' || !bibleChapter?.verses?.length) return;
     const handler = (e) => {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-      // Only handle if focus is inside the verse container (not in lyrics/slide grid)
-      if (!verseContainerRef.current?.contains(e.target)) return;
-      // Only handle if focus is in the verse area (not in an input)
       const target = e.target;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
-      e.preventDefault();
+      const tag = target && target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
+      // Alt/Ctrl/Meta are somebody else's shortcut; Shift stays ours (range).
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
       const verses = bibleChapter.verses;
-      const current = bibleFocusedVerse;
-      let idx = current != null ? verses.findIndex(v => v.verse === current) : -1;
-      if (idx < 0) idx = 0; // default to first verse
-      const nextIdx = e.key === 'ArrowRight' ? Math.min(idx + 1, verses.length - 1) : Math.max(idx - 1, 0);
-      const nextVerse = verses[nextIdx];
-      if (nextVerse) {
-        setBibleFocusedVerse(nextVerse.verse);
-        // Shift+Arrow EXTENDS a multi-select (Ctrl+Click-built ranges survive);
-        // plain arrows move a lone caret as before.
-        if (e.shiftKey) {
-          const anchor = (bibleLastVerseRef.current != null && (bibleSelVerses || []).includes(bibleLastVerseRef.current))
-            ? bibleLastVerseRef.current
-            : current;
-          const a = verses.findIndex(v => v.verse === anchor);
-          const lo = Math.min(a < 0 ? nextIdx : a, nextIdx);
-          const hi = Math.max(a < 0 ? nextIdx : a, nextIdx);
-          setBibleSelVerses(verses.slice(lo, hi + 1).map(v => v.verse));
-        } else {
-          setBibleSelVerses([nextVerse.verse]);
-        }
-        bibleLastVerseRef.current = nextVerse.verse;
-        // focus the next verse element
-        requestAnimationFrame(() => {
-          const el = document.querySelector(`[data-verse="${nextVerse.verse}"]`);
-          el?.focus();
-        });
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+
+      if (e.key === 'Enter') {
+        if (tag === 'BUTTON' || tag === 'A') return;
+        const num = bibleFocusedVerse != null ? bibleFocusedVerse : ((bibleSelVerses || [])[0] ?? null);
+        if (num == null) return;
+        e.preventDefault();
+        // Everything the caret is part of that is also ticked pushes as one
+        // slide; a lone caret pushes just its verse.
+        const ticked = bibleSelVerses || [];
+        const wanted = ticked.includes(num) && ticked.length > 1
+          ? verses.filter(v => ticked.includes(v.verse))
+          : verses.filter(v => v.verse === num);
+        if (wanted.length) fireBibleSelectionLive?.(wanted.map(v => ({ verse: v.verse, text: v.text })));
+        return;
       }
+
+      if (!step) return;
+      e.preventDefault();
+      const current = bibleFocusedVerse;
+      const idx = current != null ? verses.findIndex(v => v.verse === current) : -1;
+      // No caret yet: the first arrow lands on the near end of the chapter.
+      const nextIdx = idx < 0
+        ? (step > 0 ? 0 : verses.length - 1)
+        : Math.max(0, Math.min(verses.length - 1, idx + step));
+      const nextVerse = verses[nextIdx];
+      if (!nextVerse) return;
+      setBibleFocusedVerse(nextVerse.verse);
+      // Shift+Arrow EXTENDS a multi-select (Ctrl+Click-built ranges survive);
+      // plain arrows move a lone caret as before.
+      if (e.shiftKey) {
+        const anchor = (bibleLastVerseRef.current != null && (bibleSelVerses || []).includes(bibleLastVerseRef.current))
+          ? bibleLastVerseRef.current
+          : current;
+        const a = verses.findIndex(v => v.verse === anchor);
+        const lo = Math.min(a < 0 ? nextIdx : a, nextIdx);
+        const hi = Math.max(a < 0 ? nextIdx : a, nextIdx);
+        setBibleSelVerses(verses.slice(lo, hi + 1).map(v => v.verse));
+      } else {
+        setBibleSelVerses([nextVerse.verse]);
+      }
+      bibleLastVerseRef.current = nextVerse.verse;
+      // Keep the caret on screen; focus() also scrolls it into view.
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-verse="${nextVerse.verse}"]`);
+        el?.focus();
+      });
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [dockTab, bibleStep, bibleChapter, bibleFocusedVerse]);
+  }, [dockTab, bibleStep, bibleChapter, bibleFocusedVerse, bibleSelVerses, fireBibleSelectionLive]);
 
   // Grid selection is a WORKSPACE concern only: it brightens the tile the
   // operator is looking at and drives the pagination. It never fires a slide.
@@ -298,10 +324,16 @@ export default function CenterWorkspace() {
             <button onClick={() => setBibleSearchResults(null)} style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'transparent', border: '1px solid var(--ui-border)', color: 'var(--ui-text2)', padding: '7px 12px', borderRadius: 10, fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}><CornerUpLeft size={12} /> Back</button>
           ) : null}
           {bibleSelVerses.length ? <span style={{ fontSize: 10.5, fontWeight: 700, color: '#FFB800', whiteSpace: 'nowrap' }}>{bibleSelVerses.length} selected</span> : null}
-          <motion.button {...stubTap} onClick={requestBibleQueue} title="Add the selected verses to the plan — pick the section they belong to" style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'transparent', border: '1px solid var(--ui-border2)', color: 'var(--ui-text2)', padding: '7px 13px', borderRadius: 10, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}><Plus size={12} /> Add to Playlist</motion.button>
+          {/* Nothing can be selected yet on the book or chapter steps. */}
+          {bibleStep === 'verses' && (
+            <motion.button {...stubTap} onClick={requestBibleQueue} title="Add the selected verses to the plan — pick the section they belong to" style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'transparent', border: '1px solid var(--ui-border2)', color: 'var(--ui-text2)', padding: '7px 13px', borderRadius: 10, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}><Plus size={12} /> Add to Playlist</motion.button>
+          )}
         </div>
       </div>
 
+      {/* Type styling only applies while reading verses, so the strip stays
+          out of the way when picking a book or a chapter. */}
+      {bibleStep === 'verses' && (
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '8px 16px', flexShrink: 0, borderBottom: '1px solid var(--ui-border)', background: 'var(--ui-elev)' }}>
         <div style={{ display: 'flex', gap: 4, alignItems: 'center', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--ui-border)', borderRadius: 9, padding: 3 }}>
           {['number', 'plain', 'sentence'].map(l => (
@@ -382,6 +414,7 @@ export default function CenterWorkspace() {
           <button onClick={searchBibleKeywords} style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid var(--ui-border)', color: 'var(--ui-text2)', borderRadius: 7, padding: '4px 10px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>Search</button>
         </div>
       </div>
+      )}
 
       <div key={bibleStep} className="bible-step" style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden', background: 'var(--ui-bg)' }}>
         {/* STEP 1 — BOOK SELECTOR */}
@@ -393,8 +426,8 @@ export default function CenterWorkspace() {
                 <input value={bibleBookQuery} onChange={(e) => setBibleBookQuery(e.target.value)} placeholder="Filter books…" style={{ width: '100%', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--ui-border)', borderRadius: 9, padding: '8px 10px 8px 30px', color: 'var(--ui-text)', fontSize: 12, outline: 'none', boxSizing: 'border-box' }} />
               </div>
               <div style={{ display: 'flex', gap: 4 }}>
-                {[{ k: 'all', label: `All ${bibleAllBooks.length}` }, { k: 'ot', label: `OT ${bibleOtCount}` }, { k: 'nt', label: `NT ${bibleNtCount}` }].map(p => (
-                  <button key={p.k} onClick={() => setBibleTestament(p.k)} title={p.k === 'all' ? 'All 66 books' : p.k === 'ot' ? 'Old Testament (39)' : 'New Testament (27)'} style={{ background: bibleTestament === p.k ? '#FFB800' : 'rgba(58,58,60,0.5)', border: bibleTestament === p.k ? '1px solid #FFB800' : '1px solid var(--ui-border2)', color: bibleTestament === p.k ? '#1C1C1E' : 'var(--ui-muted)', borderRadius: 8, padding: '6px 12px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>{p.label}</button>
+                {[{ k: 'all', label: `All ${bibleAllBooks.length}`, title: `All ${bibleAllBooks.length} books` }, { k: 'ot', label: `Old Testament ${bibleOtCount}`, title: `Old Testament (${bibleOtCount} books)` }, { k: 'nt', label: `New Testament ${bibleNtCount}`, title: `New Testament (${bibleNtCount} books)` }].map(p => (
+                  <button key={p.k} onClick={() => setBibleTestament(p.k)} title={p.title} style={{ background: bibleTestament === p.k ? '#FFB800' : 'rgba(58,58,60,0.5)', border: bibleTestament === p.k ? '1px solid #FFB800' : '1px solid var(--ui-border2)', color: bibleTestament === p.k ? '#1C1C1E' : 'var(--ui-muted)', borderRadius: 8, padding: '6px 12px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>{p.label}</button>
                 ))}
               </div>
               <div style={{ flex: 1 }} />
@@ -476,7 +509,9 @@ export default function CenterWorkspace() {
                     <b style={{ color: 'var(--ui-text)' }}>Click</b> = select one<br />
                     <b style={{ color: 'var(--ui-text)' }}>Ctrl + Click</b> = multi-select<br />
                     <b style={{ color: 'var(--ui-text)' }}>Shift + Click</b> = select range<br />
-                    <span style={{ color: 'var(--ui-muted)' }}>Push via Live Output → Push to Display</span>
+                    <b style={{ color: 'var(--ui-text)' }}>↑ ↓ / ← →</b> = move the verse<br />
+                    <b style={{ color: 'var(--ui-text)' }}>Enter</b> = push it live<br />
+                    <span style={{ color: 'var(--ui-muted)' }}>Or Live Output → Push to Display</span>
                   </span>
                 </div>
                 {bibleChapter ? (
@@ -513,16 +548,21 @@ export default function CenterWorkspace() {
                           data-verse={v.verse}
                           className="bible-item"
                           onClick={(e) => { handleBibleVerseClick(e, v); setBibleFocusedVerse(v.verse); }}
-                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleBibleVerseClick(e, v); setBibleFocusedVerse(v.verse); } }}
+                          onKeyDown={(e) => { if (e.key === ' ') { e.preventDefault(); handleBibleVerseClick(e, v); setBibleFocusedVerse(v.verse); } }}
                           tabIndex={0}
-                          title="Click = select · Ctrl+Click = multi-select · Shift+Click = select range · Push via Live Output"
+                          title="Click = select · Ctrl+Click = multi-select · Shift+Click = select range · ↑ ↓ / ← → = move · Enter = push live"
                           style={{
                             animationDelay: `${Math.min(i * 6, 200)}ms`,
                             display: 'flex',
                             gap: 10,
                             cursor: 'pointer',
                             background: focused ? 'rgba(255,184,0,0.18)' : selected ? 'rgba(255,184,0,0.16)' : 'transparent',
-                            border: focused ? '1px solid #FFB800' : '1px solid transparent',
+                            // Longhands only: mixing `border` with `borderLeft` here
+                            // made React warn on every re-render and let the two
+                            // fight over the caret edge.
+                            borderTop: `1px solid ${focused ? '#FFB800' : 'transparent'}`,
+                            borderRight: `1px solid ${focused ? '#FFB800' : 'transparent'}`,
+                            borderBottom: `1px solid ${focused ? '#FFB800' : 'transparent'}`,
                             borderLeft: '1px solid ' + (selected ? '#FFB800' : focused ? '#FFB800' : 'transparent'),
                             borderRadius: 8,
                             padding: '7px 9px',
@@ -540,7 +580,7 @@ export default function CenterWorkspace() {
                     <div style={{ textAlign: 'center', maxWidth: 360, display: 'grid', gap: 8, justifyItems: 'center' }}>
                       <div style={{ width: 54, height: 54, borderRadius: 16, background: 'radial-gradient(140% 140% at 30% 20%, #3A3A3C, #1C1C1E)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><BookOpen size={26} color="#FFB800" /></div>
                       <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ui-text2)' }}>Pick a book, then a chapter</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ui-faint)', lineHeight: 1.6 }}>Click a verse to send it live instantly. Use Ctrl+Click to multi-select or Shift+Click to grab a range, then Add to Playlist.</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ui-faint)', lineHeight: 1.6 }}>Click a verse to select it, or move with the arrow keys. Enter pushes it straight to the display. Ctrl+Click multi-selects, Shift+Click grabs a range, Add to Playlist queues it.</div>
                     </div>
                   </div>
                 )}

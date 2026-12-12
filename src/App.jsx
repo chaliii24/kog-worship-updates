@@ -6659,9 +6659,11 @@ export default function App() {
   };
 
   // One combined slide for the whole selection — multi-verse output is a
-  // single fullscreen page, not a queue of separate verses.
-  const fireBibleSelectionLive = () => {
-    const verses = selectedBibleVerses();
+  // single fullscreen page, not a queue of separate verses. `override` lets the
+  // verse viewer's Enter key push exactly what it was pointing at, without
+  // waiting for the selection state to land in the same tick.
+  const fireBibleSelectionLive = (override) => {
+    const verses = Array.isArray(override) ? override : selectedBibleVerses();
     if (!verses.length) return;
     fireBibleLive({
       book: bibleChapter.book,

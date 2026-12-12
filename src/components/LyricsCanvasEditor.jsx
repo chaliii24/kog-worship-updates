@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Stage, Layer, Group, Rect, Transformer } from 'react-konva';
-import { renderLyricsLayout, cueLyricStyle, LyricsBlock, computeLyricsFontSize, lyricsLayoutMetrics, FONT_SIZE_MIN, FONT_SIZE_MAX, LINE_SCALE_PRESETS, ingestSpans, emitSpans, remapSpans, applySpanPatch, rangeAttrs, spanCovers, lineSpanRange, lineIndexAt } from '../lib/lyrics';
+import { renderLyricsLayout, cueLyricStyle, LyricsBlock, CascadingLyrics, computeLyricsFontSize, lyricsLayoutMetrics, FONT_SIZE_MIN, FONT_SIZE_MAX, LINE_SCALE_PRESETS, ingestSpans, emitSpans, remapSpans, applySpanPatch, rangeAttrs, spanCovers, lineSpanRange, lineIndexAt } from '../lib/lyrics';
+import { normalizeCascade } from '../lib/fontCascade';
 import { transitionAnimation, FONT_OPTIONS } from '../lib/constants';
 import { bgFitCss } from '../lib/backgrounds';
 import AnimatedBg from './AnimatedBg';
@@ -25,6 +26,7 @@ import {
   designCanvasInFrame,
 } from '../lib/slideGeometry';
 import { useSongEditorStore } from '../store/useSongEditorStore';
+import { kinAnimations, kinVars, kinStackTotal, KIN_STYLE_TAG } from '../lib/kinetic';
 
 const CANVAS_W = SLIDE_WIDTH;
 const CANVAS_H = SLIDE_HEIGHT;
@@ -37,6 +39,26 @@ const ACCENT = '#00aaff';
 // edge will be clipped on the wall.
 
 const DEFAULT_BOX = CANONICAL_DEFAULT_BOX;
+
+// KINETIC SHELL — the same three-wrapper stack src/lib/lyrics.jsx builds for
+// the wall: exit on the outside, entrance in the middle, continuous loop
+// innermost. Nesting is what lets "slide up, float, blur out" compose on one
+// box; a single element cannot carry three animations that all own `transform`.
+//
+// It wraps <LyricsBlock> from the OUTSIDE on purpose: LyricsBlock measures its
+// own children to auto-fit, and a transform mid-entrance would skew that fit.
+const KineticShell = ({ st, animate, children }) => {
+  const kin = animate && st ? st.kin : null;
+  if (!kin) return children;
+  const a = kinAnimations(kin);
+  return (
+    <div style={{ position: 'absolute', inset: 0, animation: a.exit || undefined, willChange: 'transform, opacity, filter', ...kinVars(kin) }}>
+      <div style={{ width: '100%', height: '100%', animation: a.enter || undefined }}>
+        <div style={{ width: '100%', height: '100%', animation: a.loop || undefined }}>{children}</div>
+      </div>
+    </div>
+  );
+};
 
 // The inline-style half of the chip row: [key, label, tooltip label].
 const STYLE_TOGGLES = [
@@ -365,6 +387,7 @@ export default function LyricsCanvasEditor({
   bgFx = null,
   bgDim = 0,
   bgFit = 'cover',
+  bgRate = 1,
   ghost = null,
   // The cue's own style, straight from cueLyricStyle — see the merge on
   // `lyricSt` below. Optional, so any caller that does not pass it renders
@@ -423,6 +446,7 @@ export default function LyricsCanvasEditor({
   const angle = box.angle || 0;
 
   const wrapRef = useRef(null);
+  const bgVideoRef = useRef(null);
   const displayBoxRef = useRef(null);
   const editBoxRef = useRef(null);
   const taRef = useRef(null);
@@ -855,6 +879,42 @@ export default function LyricsCanvasEditor({
   // keeps rendering from the props, exactly as before.
   const lyricSt = lyricStyle ? { ...propSt, ...lyricStyle } : propSt;
 
+  // FONT CASCADE — a slide can re-set the face of its main lyric on a fast
+  // clock (cue.fontCycle). The wall runs it through <CascadingLyrics>; the
+  // canvas used to draw one static face, so the operator tuned a flicker they
+  // could only see in the panel's thumbnail. Same component here, so the
+  // canvas cycles at the same rate with the same faces and the same one-size
+  // fit (it opts out of LyricsBlock's per-tick re-measure).
+  const fontCascade = normalizeCascade(lyricSt && lyricSt.fontCycle);
+
+  // ---- KINETIC PREVIEW ON THE CANVAS --------------------------------------
+  // A box with a kinetic timeline used to sit perfectly still here while the
+  // wall animated it, so the operator was styling a frame they never saw. The
+  // canvas now runs the SAME CSS stack the projector runs (kinAnimations),
+  // remounted on a clock whose length is the stack's own total — entrance,
+  // hold, loop and exit all play, then replay. Tweaking a control changes the
+  // seed, which remounts immediately: the canvas answers the slider at once.
+  // While the box is being typed into the shell is dropped, so live text is
+  // never hidden behind an entrance that just restarted.
+  const kinTotal = useMemo(() => {
+    const list = [{ kin: lyricSt && lyricSt.kin }];
+    for (const o of objects || []) list.push({ kin: o ? o.kin : null });
+    return kinStackTotal(list, 0);
+  }, [lyricSt, objects]);
+  const kinetic = kinTotal > 0;
+  const kinSeed = useMemo(() => JSON.stringify([
+    (lyricSt && lyricSt.kin) || null,
+    ...(objects || []).map((o) => (o && o.kin) || null),
+  ]), [lyricSt, objects]);
+  const [kinTick, setKinTick] = useState(0);
+  useEffect(() => {
+    if (!kinetic || editing) return undefined;
+    const id = setTimeout(() => setKinTick((n) => n + 1), Math.max(1.2, kinTotal) * 1000);
+    return () => clearTimeout(id);
+  }, [kinetic, kinTotal, editing, kinTick, kinSeed]);
+  const kinKey = `${kinTick}-${kinSeed}`;
+  const kinOn = kinetic && !editing;
+
   // ---- stage contain-fit + canvas <-> viewport scale ----------------------
   // The stage takes the LARGEST 16:9 that fits its parent's content box —
   // width-limited on wide columns, height-limited (availH × 16/9) when the
@@ -1207,12 +1267,26 @@ export default function LyricsCanvasEditor({
   const taTextShadow = [shadowLayer, glowLayers].filter(Boolean).join(', ') || 'none';
   const animCSS = previewing ? transitionAnimation(previewAnim, previewSpeed) : '';
 
+  // Background video speed — same property the projector's BackgroundVideo
+  // sets, so the Speed slider reads identically here and on the wall. A
+  // property (not an attribute) needs re-applying after every (re)load.
+  useEffect(() => {
+    const v = bgVideoRef.current;
+    if (!v) return undefined;
+    const apply = () => { try { v.playbackRate = Number(bgRate) || 1; } catch {} };
+    apply();
+    v.addEventListener('loadstart', apply);
+    return () => { try { v.removeEventListener('loadstart', apply); } catch {} };
+  }, [bgRate, bgValue]);
+
   const boxTransform = angle ? `rotate(${angle}deg)` : 'none';
 
   const pillTop = box.y >= 34 ? box.y - 26 : box.y + box.h + 4;
 
   return (
     <div ref={wrapRef} style={{ boxSizing: 'border-box', position: 'relative', overflow: 'hidden', borderRadius: 12, boxShadow: '0 12px 44px rgba(0,0,0,0.45)', border: '1px solid var(--ui-border2)' }}>
+      {/* The kinetic keyframes ship with the renderer that needs them. */}
+      {kinetic && <style>{KIN_STYLE_TAG}</style>}
       {/* z0 — background layer, graded by the same bg_fx the wall uses.
           The video keeps its key and stays mounted: changing a grade only
           changes this wrapper, never the <video>. */}
@@ -1225,7 +1299,7 @@ export default function LyricsCanvasEditor({
             <img src={bgValue} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFitCss(bgFit), backgroundColor: '#000' }} draggable={false} />
           )}
           {bgType === 'video' && bgValue && (
-            <video key={`bg-${bgValue}`} src={bgValue} autoPlay loop muted playsInline preload="metadata" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFitCss(bgFit), backgroundColor: '#000' }} />
+            <video ref={bgVideoRef} key={`bg-${bgValue}`} src={bgValue} autoPlay loop muted playsInline preload="metadata" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFitCss(bgFit), backgroundColor: '#000' }} />
           )}
           {bgType === 'gradient' && !!bgValue && (
             <div style={{ position: 'absolute', inset: 0, background: bgValue }} />
@@ -1264,6 +1338,7 @@ export default function LyricsCanvasEditor({
             {/* Preview the entrance on the box being styled ONLY — the other
                 boxes on the slide stay still, so hovering a transition shows
                 exactly what that text box will do. */}
+            <KineticShell key={`main-${kinKey}`} st={lyricSt} animate={kinOn}>
             <div key={previewing ? `${previewAnim}-${previewTick}` : 'lyrics'} style={{ width: '100%', height: '100%', animation: previewing ? animCSS : undefined }}>
               {editing ? (
                 overlayOn ? (
@@ -1290,9 +1365,12 @@ export default function LyricsCanvasEditor({
                 // The SAME component the wall draws with (measured fit), so the
                 // editor canvas and the output are one picture — not two
                 // different fits of the same words.
-                <LyricsBlock text={text} st={lyricSt} box={box} />
+                fontCascade
+                  ? <CascadingLyrics text={text} st={lyricSt} box={box} cascade={fontCascade} />
+                  : <LyricsBlock text={text} st={lyricSt} box={box} />
               )}
             </div>
+            </KineticShell>
           </div>
           {/* The OTHER text boxes on this slide: the same renderer the
               projector uses, drawn read-only — Konva gives each one a hit box
@@ -1306,7 +1384,9 @@ export default function LyricsCanvasEditor({
                 ref={(el) => { if (el) extraDomRef.current[i] = el; else delete extraDomRef.current[i]; }}
                 style={{ position: 'absolute', left: ob.x, top: ob.y, width: ob.w, height: ob.h, transform: ob.angle ? `rotate(${ob.angle}deg)` : undefined, transformOrigin: 'center center', overflow: 'hidden', zIndex: i }}
               >
-                <LyricsBlock text={o.text || ''} st={cueLyricStyle(o)} box={ob} />
+                <KineticShell key={`bx-${o.id || i}-${kinKey}`} st={cueLyricStyle(o)} animate={kinOn}>
+                  <LyricsBlock text={o.text || ''} st={cueLyricStyle(o)} box={ob} />
+                </KineticShell>
               </div>
             );
           })}        </div>
@@ -1612,6 +1692,8 @@ export default function LyricsCanvasEditor({
         {fill && <span style={badgeStyle.green}>FILL</span>}
         {layoutMode === 'ticker' && <span style={badgeStyle.cyan}>TICKER</span>}
         {resizeMode === 'scale' && <span style={badgeStyle.amber}>SCALE TEXT</span>}
+        {kinetic && <span style={badgeStyle.cyan}>KINETIC</span>}
+        {fontCascade && <span style={badgeStyle.cyan}>FONT CYCLE</span>}
       </div>
       {/* Line-scale chips. Only exist while editing, because they need a caret
           to say which line they mean — and they sit at top-right, where the

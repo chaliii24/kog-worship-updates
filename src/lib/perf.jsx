@@ -238,7 +238,7 @@ function grabStillFrame(v, done) {
 // show 23 stills (and the Up Next card show its face) while only a handful of
 // decoders exist at once — the budget then covers what is still decoding
 // instead of permanently reserving one slot per visible card.
-export function TileVideo({ src, animate, style, ...rest }) {
+export function TileVideo({ src, animate, style, rate = 1, ...rest }) {
   const videoRef = useRef(null);
   const [el, setEl] = useState(null);
   // Captured still (blob URL) for the frozen state. While it exists the
@@ -275,6 +275,19 @@ export function TileVideo({ src, animate, style, ...rest }) {
     setStill(null);
     if (stillRef.current) { try { URL.revokeObjectURL(stillRef.current); } catch {} stillRef.current = null; }
   }, [src]);
+
+  // Speed is a property, not an attribute: apply it when the element appears
+  // and again on loadstart, because a (re)load resets playbackRate to 1.
+  // This is what makes the Active Background card follow the Speed slider
+  // while it is being dragged.
+  useEffect(() => {
+    const v = el;
+    if (!v) return undefined;
+    const apply = () => { try { v.playbackRate = Number(rate) || 1; } catch {} };
+    apply();
+    v.addEventListener('loadstart', apply);
+    return () => { try { v.removeEventListener('loadstart', apply); } catch {} };
+  }, [el, rate, src]);
 
   useEffect(() => {
     const v = el;

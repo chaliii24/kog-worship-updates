@@ -587,6 +587,35 @@ export default function SongEditorModal() {
     if (bgScope === 'block') return setBlockBackground('color', '#000000');
     return clearCueBackground(editorCueIdx);
   };
+  // Media tuning (dim, fit, loop, mute, speed) follows the SAME scope switch
+  // as the background: one slide, every slide in the section, or the whole
+  // song. Block/song writes fan the same fields onto every cue in scope — the
+  // payload reads bg_dim/bg_fit/bg_rate from the cue, so that is all it takes
+  // for the wall to agree. The panel keeps reading the open slide, which is
+  // also the row the Active Background card previews.
+  const patchTune = (patch) => {
+    if (!patch) return;
+    if (bgScope === 'slide') return updateCue(editorCueIdx, patch);
+    if (bgScope === 'block') {
+      const hit = new Set(blockCues);
+      // No section to fan out to (title slide): degrade to the slide rule.
+      if (!hit.size) return updateCue(editorCueIdx, patch);
+      return setEditingSong((prev) => ({
+        ...prev,
+        cues: (prev.cues || []).map((cue, i) => (hit.has(i) ? { ...cue, ...patch } : cue)),
+      }));
+    }
+    // All slides — every cue, and the title card when the song has one, so a
+    // song-wide speed or wash means the same thing every time it is used.
+    // With the title slide open there is no row in `cues` to carry it, so the
+    // title cue (created on demand) takes the patch too.
+    if (editorCueIdx === -1) updateCue(-1, patch);
+    return setEditingSong((prev) => ({
+      ...prev,
+      cues: (prev.cues || []).map((cue) => ({ ...cue, ...patch })),
+      ...(prev.title_cue ? { title_cue: { ...prev.title_cue, ...patch } } : {}),
+    }));
+  };
   // The one destructive step is always the operator's call: set the song
   // background, then optionally retire the per-slide overrides that would
   // otherwise keep winning over it.
@@ -2203,8 +2232,9 @@ export default function SongEditorModal() {
                   box={cBox}
                   bgType={resolveBg(editorCue, editingSong)?.type || 'color'}
                   bgValue={resolveBg(editorCue, editingSong)?.value || '#000000'}
-                  bgDim={cueHasBackground(editorCue) ? (Number(editorCue.bg_dim) || 0) : 0}
-                  bgFit={cueHasBackground(editorCue) ? (editorCue.bg_fit || 'cover') : 'cover'}
+                  bgDim={Number(editorCue.bg_dim) || 0}
+                  bgFit={editorCue.bg_fit || 'cover'}
+                  bgRate={Number(editorCue.bg_rate) || 1}
                   cueLocked={!!editorCue.locked}
                   highlight={!!c.highlight}
                   hlOpacity={c.hlOpacity ?? 40}
@@ -2688,7 +2718,7 @@ export default function SongEditorModal() {
                   // card previews (and ticks) that row; only the song scope reads
                   // the song-wide background.
                   const cueScope = bgScope !== 'song';
-                  const tune = cueScope ? bgMediaFields(editorCue) : bgMediaFields(null);
+                  const tune = bgMediaFields(editorCue);
                   const bgType = cueScope ? (editorCue.bg_type || 'color') : (editingSong.bg_type || 'color');
                   const bgValue = cueScope ? (editorCue.bg_value || '#000000') : (editingSong.bg_value || '#000000');
                   const hasBg = cueScope ? cueHasBackground(editorCue) : songHasBackground(editingSong);
@@ -2824,7 +2854,7 @@ export default function SongEditorModal() {
                           <img src={bgValue} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFitCss(tune.bgFit) }} />
                         )}
                         {bgType === 'video' && bgValue && (
-                          <TileVideo src={bgValue} animate style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFitCss(tune.bgFit) }} />
+                          <TileVideo src={bgValue} animate rate={tune.bgRate} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFitCss(tune.bgFit) }} />
                         )}
                         {bgType === 'gradient' && bgValue && (
                           <div style={{ position: 'absolute', inset: 0, background: bgValue }} />
@@ -2885,16 +2915,15 @@ export default function SongEditorModal() {
 
                       {/* Fine tuning only exists when there is MEDIA to tune —
                           a solid colour has nothing to fit, loop or dim. */}
-                      {!slideScope && (bgType === 'image' || bgType === 'video') && (
-                        <div style={{ fontSize: 9.5, lineHeight: 1.45, color: C.faint, border: '1px dashed var(--ui-border2)', borderRadius: 7, padding: '6px 8px', marginBottom: 8 }}>
-                          Dimming, fit and loop are per slide — switch to <b style={{ color: C.text2 }}>This slide</b> to tune them.
-                        </div>
-                      )}
-                      {slideScope && (bgType === 'image' || bgType === 'video') && (
+                      {(bgType === 'image' || bgType === 'video') && (
                         <div style={{ border: '1px solid var(--ui-border2)', borderRadius: 8, padding: '8px 9px', background: C.input, marginBottom: 8 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 7 }}>
                             <SlidersHorizontal size={11} color={C.faint} />
                             <span style={{ fontSize: 9.5, fontWeight: 800, color: C.faint, textTransform: 'uppercase', letterSpacing: 1.1 }}>Media tuning</span>
+                            <span
+                              title="Tuning writes to the same layer the scope switch above is armed on"
+                              style={{ marginLeft: 'auto', fontSize: 8.5, fontWeight: 800, letterSpacing: 0.6, textTransform: 'uppercase', color: ACCENT, border: '1px solid ' + ACCENT, borderRadius: 999, padding: '1px 6px', whiteSpace: 'nowrap' }}
+                            >{bgScope === 'song' ? 'All slides' : bgScope === 'block' ? 'This block' : 'This slide'}</span>
                           </div>
 
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 3 }}>
@@ -2904,7 +2933,7 @@ export default function SongEditorModal() {
                           <input
                             type="range" min="0" max="100" step="1"
                             value={tune.bgDim}
-                            onChange={(e) => updateCue(editorCueIdx, { bg_dim: Number(e.target.value) })}
+                            onChange={(e) => patchTune({ bg_dim: Number(e.target.value) })}
                             title="Black wash between the media and the lyrics"
                             style={{ width: '100%', accentColor: ACCENT, margin: '0 0 8px', cursor: 'pointer' }}
                           />
@@ -2912,7 +2941,7 @@ export default function SongEditorModal() {
                           <label style={{ fontSize: 10, fontWeight: 700, color: C.text2, display: 'block', marginBottom: 3 }}>Media fit</label>
                           <select
                             value={tune.bgFit}
-                            onChange={(e) => updateCue(editorCueIdx, { bg_fit: e.target.value })}
+                            onChange={(e) => patchTune({ bg_fit: e.target.value })}
                             style={{ width: '100%', background: C.elevated, color: C.text, border: '1px solid var(--ui-border2)', borderRadius: 6, padding: '5px 6px', fontSize: 11, outline: 'none', marginBottom: 8, boxSizing: 'border-box' }}
                           >
                             {BG_FIT_MODES.map((m) => <option key={m.k} value={m.k}>{m.label}</option>)}
@@ -2921,8 +2950,8 @@ export default function SongEditorModal() {
                           {bgType === 'video' && (
                             <>
                               <div style={{ display: 'flex', gap: 5, marginBottom: 7 }}>
-                                <button onClick={() => updateCue(editorCueIdx, { bg_loop: !tune.bgLoop })} title="Loop the background video" style={toggle(tune.bgLoop)}>Loop {tune.bgLoop ? 'on' : 'off'}</button>
-                                <button onClick={() => updateCue(editorCueIdx, { bg_muted: !tune.bgMuted })} title="Background audio never rides the program mix — muting is the safe default" style={toggle(tune.bgMuted)}>Mute {tune.bgMuted ? 'on' : 'off'}</button>
+                                <button onClick={() => patchTune({ bg_loop: !tune.bgLoop })} title="Loop the background video" style={toggle(tune.bgLoop)}>Loop {tune.bgLoop ? 'on' : 'off'}</button>
+                                <button onClick={() => patchTune({ bg_muted: !tune.bgMuted })} title="Background audio never rides the program mix — muting is the safe default" style={toggle(tune.bgMuted)}>Mute {tune.bgMuted ? 'on' : 'off'}</button>
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 3 }}>
                                 <span style={{ fontSize: 10, fontWeight: 700, color: C.text2 }}>Speed</span>
@@ -2931,7 +2960,7 @@ export default function SongEditorModal() {
                               <input
                                 type="range" min="0.5" max="2" step="0.05"
                                 value={tune.bgRate}
-                                onChange={(e) => updateCue(editorCueIdx, { bg_rate: Number(e.target.value) })}
+                                onChange={(e) => patchTune({ bg_rate: Number(e.target.value) })}
                                 style={{ width: '100%', accentColor: ACCENT, margin: 0, cursor: 'pointer' }}
                               />
                             </>

@@ -1565,7 +1565,7 @@ export const LyricsBlock = ({ text, st, box }) => {
 // and other boxes are untouched by a 150ms interval. It calls the font loader
 // itself because the projector is a SECOND Electron document — a <link> in the
 // console's document does not reach it.
-const CascadingLyrics = ({ text, st, box, cascade }) => {
+export const CascadingLyrics = ({ text, st, box, cascade }) => {
   const key = cascade.ids.join(',');
   const [tick, setTick] = React.useState(0);
   React.useEffect(() => { ensureCascadeFonts(); }, []);
