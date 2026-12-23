@@ -3,11 +3,12 @@ import {
   Info, Palette, Monitor, LayoutTemplate, BookOpen, Database,
   RefreshCw, Download, Upload, FolderOpen, FileText, Trash2,
   Sun, Moon, Check, ExternalLink, Play, Music, Settings as SettingsIcon,
-  Keyboard,
+  Keyboard, MessageSquare,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ICON_HUES, iconHue } from '../lib/icons';
 import CcliReportPanel from './CcliReportPanel';
+import MediaTeamForm from './MediaTeamForm';
 
 // Settings (ex-Functions): GPresenter-style sections, but every row is a
 // REAL control already wired in this app — no decorative toggles. Sections
@@ -22,8 +23,9 @@ const SECTIONS = [
   { id: 'bibles', label: 'Bible Translations', icon: BookOpen, kind: 'bibles', group: 'Library', blurb: 'Offline translations installed on this machine.' },
   { id: 'reports', label: 'CCLI Report', icon: FileText, kind: 'reports', group: 'Library', blurb: 'Turn dated service plans into a song usage report.' },
   { id: 'data', label: 'Data Management', icon: Database, kind: 'data', group: 'System', blurb: 'Back up, restore and locate the app data on this machine.' },
+  { id: 'mediateam', label: 'Write to Media Team', icon: MessageSquare, kind: 'mediateam', group: 'Support', blurb: 'Report a bug, request a feature, or send a note to the media team.' },
 ];
-const SECTION_GROUPS = ['General', 'Library', 'System'];
+const SECTION_GROUPS = ['General', 'Library', 'System', 'Support'];
 
 const ASPECTS = ['16:9', '4:3', '16:10', '21:9', '32:9'];
 const RELEASES_URL = 'https://github.com/chaliii24/kog-worship-updates/releases';
@@ -395,6 +397,9 @@ export default function SettingsPanel() {
 
       {/* CCLI USAGE REPORT */}
       {section === 'reports' && <CcliReportPanel />}
+
+      {/* WRITE TO MEDIA TEAM */}
+      {section === 'mediateam' && <MediaTeamForm />}
 
       {/* DATA MANAGEMENT */}
       {section === 'data' && (

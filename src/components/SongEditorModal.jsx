@@ -2354,6 +2354,28 @@ export default function SongEditorModal() {
                 setEditingSong({ ...editingSong, cues });
                 setEditorCueIdx(at);
               }} title="Add a new slide after this one, inheriting its section"><Plus size={14} /> <span>New Slide</span></ToolbarBtn>
+              {/* Song compose: one pick adds a properly labelled section slide
+                  (Intro, Verse, Pre-Chorus, Chorus, Bridge, Outro) right where
+                  the editor is, so a song can be written section by section. */}
+              <select
+                value=""
+                onChange={(e) => {
+                  const label = e.target.value;
+                  if (!label) return;
+                  const list = editingSong.cues || [];
+                  const at = editorCueIdx >= 0 ? Math.min(list.length, editorCueIdx + 1) : list.length;
+                  const cues = [...list];
+                  cues.splice(at, 0, { label, text: '', box: DEFAULT_BOX });
+                  setEditingSong({ ...editingSong, cues });
+                  setEditorCueIdx(at);
+                }}
+                title="Add a new section slide — Intro, Verse, Pre-Chorus, Chorus, Bridge, Outro"
+                aria-label="Add a section slide"
+                style={{ background: C.elevated, border: '1px solid var(--ui-border2)', color: C.text2, borderRadius: 6, padding: '5px 6px', fontSize: 11, fontWeight: 700, cursor: 'pointer', outline: 'none' }}
+              >
+                <option value="">+ Section…</option>
+                {['Intro', 'Verse 1', 'Verse 2', 'Pre-Chorus', 'Chorus', 'Bridge', 'Outro'].map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
               <ToolbarBtn onClick={() => setThemeOpen(true)} title="Song themes — apply a house look to this slide or the whole song"><PaletteIcon size={14} /> <span>Theme</span></ToolbarBtn>
               <div style={{ width: 1, height: 18, background: 'var(--ui-border2)', margin: '0 4px' }} />
               <ToolbarBtn onClick={undo} disabled={!canUndo} title="Undo - Ctrl+Z. Takes back the last change (typing, sizes, a deleted slide, an Apply)"><Undo2 size={14} /></ToolbarBtn>

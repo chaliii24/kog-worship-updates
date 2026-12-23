@@ -119,6 +119,32 @@ export default function CenterWorkspace() {
   const bgShow = bibleMedia || defaultOpt;
 
   const verseContainerRef = React.useRef(null);
+  // Bring the focused verse into view whenever the Scripture reader shows a
+  // chapter: opening a passage from the Service Order or Quick Access, stepping
+  // through a chapter with the arrows, and switching back to the tab after the
+  // workspace was deferred. Only scrolls when the verse is outside the visible
+  // area, so clicking a verse that is already on screen never moves the page.
+  React.useEffect(() => {
+    if (workspaceTab !== 'scripture' || bibleStep !== 'verses' || !bibleChapter) return;
+    const num = bibleFocusedVerse != null ? bibleFocusedVerse : ((bibleSelVerses || [])[0] ?? null);
+    if (num == null) return;
+    const raf = requestAnimationFrame(() => {
+      const root = verseContainerRef.current;
+      const el = root && root.querySelector(`[data-verse="${num}"]`);
+      if (!el || typeof el.scrollIntoView !== 'function') return;
+      let scroller = el.parentElement;
+      while (scroller) {
+        const oy = getComputedStyle(scroller).overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && scroller.scrollHeight > scroller.clientHeight) break;
+        scroller = scroller.parentElement;
+      }
+      const er = el.getBoundingClientRect();
+      const sr = scroller ? scroller.getBoundingClientRect() : null;
+      const outside = !sr || er.top < sr.top || er.bottom > sr.bottom;
+      if (outside) el.scrollIntoView({ block: 'center', behavior: 'auto' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [workspaceTab, bibleStep, bibleChapter, bibleFocusedVerse, bibleSelVerses]);
   // Slide grid follow-scroll: when the live slide advances past the visible
   // area, bring it back into view (medley / arrangement / library order all
   // share the same slideGrid positions activeSlideIndex counts).
@@ -506,7 +532,7 @@ export default function CenterWorkspace() {
                 <div style={{ position: 'relative' }} onMouseEnter={() => setBibleHelpOpen(true)} onMouseLeave={() => setBibleHelpOpen(false)}>
                   <HelpCircle size={14} color="var(--ui-faint)" style={{ cursor: 'help', display: 'block' }} />
                   <span style={{ position: 'absolute', top: 'calc(100% + 8px)', right: 0, width: 220, background: 'var(--ui-elev)', border: '1px solid var(--ui-border)', borderRadius: 10, padding: '8px 10px', fontSize: 10.5, lineHeight: 1.6, color: 'var(--ui-text2)', boxShadow: '0 16px 40px rgba(0,0,0,0.6)', zIndex: 20, opacity: bibleHelpOpen ? 1 : 0, pointerEvents: 'none', transition: 'opacity 0.12s' }}>
-                    <b style={{ color: 'var(--ui-text)' }}>Click</b> = select one<br />
+                    <b style={{ color: 'var(--ui-text)' }}>Click</b> = select &amp; show live<br />
                     <b style={{ color: 'var(--ui-text)' }}>Ctrl + Click</b> = multi-select<br />
                     <b style={{ color: 'var(--ui-text)' }}>Shift + Click</b> = select range<br />
                     <b style={{ color: 'var(--ui-text)' }}>↑ ↓ / ← →</b> = move the verse<br />
@@ -550,7 +576,7 @@ export default function CenterWorkspace() {
                           onClick={(e) => { handleBibleVerseClick(e, v); setBibleFocusedVerse(v.verse); }}
                           onKeyDown={(e) => { if (e.key === ' ') { e.preventDefault(); handleBibleVerseClick(e, v); setBibleFocusedVerse(v.verse); } }}
                           tabIndex={0}
-                          title="Click = select · Ctrl+Click = multi-select · Shift+Click = select range · ↑ ↓ / ← → = move · Enter = push live"
+                          title="Click = select & show live · Ctrl+Click = multi-select · Shift+Click = select range · ↑ ↓ / ← → = move · Enter = push live"
                           style={{
                             animationDelay: `${Math.min(i * 6, 200)}ms`,
                             display: 'flex',
@@ -580,7 +606,7 @@ export default function CenterWorkspace() {
                     <div style={{ textAlign: 'center', maxWidth: 360, display: 'grid', gap: 8, justifyItems: 'center' }}>
                       <div style={{ width: 54, height: 54, borderRadius: 16, background: 'radial-gradient(140% 140% at 30% 20%, #3A3A3C, #1C1C1E)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><BookOpen size={26} color="#FFB800" /></div>
                       <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ui-text2)' }}>Pick a book, then a chapter</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ui-faint)', lineHeight: 1.6 }}>Click a verse to select it, or move with the arrow keys. Enter pushes it straight to the display. Ctrl+Click multi-selects, Shift+Click grabs a range, Add to Playlist queues it.</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ui-faint)', lineHeight: 1.6 }}>Click a verse to show it straight away, or move with the arrow keys and press Enter. Ctrl+Click multi-selects, Shift+Click grabs a range, Add to Playlist queues it.</div>
                     </div>
                   </div>
                 )}

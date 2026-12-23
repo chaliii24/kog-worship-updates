@@ -1246,3 +1246,50 @@ export function cleanupOldMessages(maxAgeMs = 3 * 60 * 60 * 1000) {
 export function deleteAllMessages() {
   try { db.prepare('DELETE FROM messages').run(); } catch (e) { /* noop */ }
 }
+
+// ---------------------------------------------------------------------------
+// WRITE TO MEDIA TEAM
+// Notes the operator sends to the media team (bug reports, feature requests,
+// suggestions, general concerns). Stored in the same SQLite database as the
+// rest of the app data, so they survive restarts and are included in backups.
+// ---------------------------------------------------------------------------
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS media_team_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT NOT NULL DEFAULT 'General Concern',
+      subject TEXT NOT NULL,
+      message TEXT NOT NULL,
+      author TEXT,
+      status TEXT NOT NULL DEFAULT 'sent',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+} catch (_) {}
+
+export function saveMediaTeamMessage(entry) {
+  const category = String((entry && entry.category) || 'General Concern').slice(0, 60);
+  const subject = String((entry && entry.subject) || '').trim().slice(0, 160);
+  const message = String((entry && entry.message) || '').trim().slice(0, 8000);
+  const author = String((entry && entry.author) || '').trim().slice(0, 120) || null;
+  if (!subject) return { error: 'A subject is required.' };
+  if (!message) return { error: 'A message is required.' };
+  const res = db.prepare('INSERT INTO media_team_messages (category, subject, message, author) VALUES (?, ?, ?, ?)').run(category, subject, message, author);
+  const row = db.prepare('SELECT * FROM media_team_messages WHERE id = ?').get(res.lastInsertRowid);
+  return { ok: true, message: row };
+}
+
+export function getMediaTeamMessages() {
+  try {
+    return db.prepare('SELECT * FROM media_team_messages ORDER BY id DESC').all();
+  } catch (_) {
+    return [];
+  }
+}
+
+export function deleteMediaTeamMessage(id) {
+  try {
+    db.prepare('DELETE FROM media_team_messages WHERE id = ?').run(id);
+  } catch (_) {}
+}
+

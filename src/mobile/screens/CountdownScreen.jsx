@@ -180,7 +180,7 @@ export default function CountdownScreen({ state, send }) {
               <button
                 key={t.name}
                 type="button"
-                onClick={() => cdSet({ bgType: 'media', bgMedia: t.bgMedia })}
+                onClick={() => cdSet(t.config ? { ...t.config } : { bgType: 'media', bgMedia: t.bgMedia })}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 11px',
                   borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',

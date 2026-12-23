@@ -470,7 +470,9 @@ export default function App() {
   const [bibleLib, setBibleLib] = useState([]); // { abbrev, name, lang, code, installed, size, books }
   const [bibleTrans, setBibleTrans] = useState('kjv');
   const [bibleBooks, setBibleBooks] = useState(null); // { translation, books: [{nr,name,chapters,testament}], totalChapters }
-  const [bibleSel, setBibleSel] = useState({ bookIndex: 1, bookName: 'Genesis', chapter: 1, totalChapters: 50 });
+  // Starts on the Books root (bookIndex null) so the library opens on the
+  // book grid, not on a leftover Genesis chapter picker.
+  const [bibleSel, setBibleSel] = useState({ bookIndex: null, bookName: '', chapter: null, totalChapters: 0 });
   const [bibleChapter, setBibleChapter] = useState(null); // { book, chapter, verses: [...], prev, next, totalChapters }
   const [bibleDL, setBibleDL] = useState({ abbrev: null, progress: 0, running: false });
   const [bibleLibQuery, setBibleLibQuery] = useState('');
@@ -507,6 +509,12 @@ export default function App() {
     return { bold: false, caps: false, layout: 'number', font: null, color: null, mark: null, template };
   }); // number | plain | sentence; font/color null = stage style; mark null = highlight off; template = scripture layout
   const bibleLastVerseRef = useRef(null); // anchor verse for Shift+Click range selection
+  // Recently opened passages — the Quick Access shortcuts in the Scripture
+  // sidebar. Persisted so frequent passages are one click away every service.
+  const [bibleRecent, setBibleRecent] = useState(() => {
+    try { const s = JSON.parse(localStorage.getItem('kog_bible_recent') || '[]'); return Array.isArray(s) ? s : []; } catch { return []; }
+  });
+  useEffect(() => { try { localStorage.setItem('kog_bible_recent', JSON.stringify(bibleRecent || [])); } catch { /* storage unavailable */ } }, [bibleRecent]);
   // Remote Bible panel (LAN control phone): request/response state that rides
   // the normal snapshot down. Shape: { catalog:[{abbrev,name,code,books}],
   // abbrev, books, passage:{book,chapter,verses}, results:[...], error, stamp }.
@@ -570,7 +578,7 @@ export default function App() {
   const [cdTemplates, setCdTemplates] = useState(() => {
     try {
       const raw = JSON.parse(localStorage.getItem('kog_countdown_templates') || '[]');
-      return Array.isArray(raw) ? raw.filter((t) => t && t.name && t.bgMedia) : [];
+      return Array.isArray(raw) ? raw.filter((t) => t && t.name && (t.bgMedia || t.config)) : [];
     } catch { return []; }
   });
   useEffect(() => {
@@ -3128,7 +3136,7 @@ export default function App() {
     if (!countdown?.live || isOutputWindow || !window.require) return;
     const cfg = { ...DEFAULT_COUNTDOWN, ...countdown };
     const timer = { ...cfg };
-    const sig = JSON.stringify([timer.title, timer.subtext, timer.mode, timer.durationSec, timer.targetTime, timer.showOn, timer.overtime, timer.titleSize, timer.timeSize, timer.subtextSize, timer.bgType, timer.bgValue, timer.bgMedia, timer.live.endsAt, timer.live.stamp, timer.live.pausedAt ?? null, timer.live.pausedRemain ?? null]);
+    const sig = JSON.stringify([timer.title, timer.subtext, timer.mode, timer.durationSec, timer.targetTime, timer.showOn, timer.overtime, timer.titleSize, timer.timeSize, timer.subtextSize, timer.bgType, timer.bgValue, timer.bgMedia, timer.welcomeOn, timer.welcomeText, timer.welcomeSize, timer.verseOn, timer.verseText, timer.verseRef, timer.verseSize, timer.timeFont, timer.titleFont, timer.subtextFont, timer.welcomeFont, timer.verseFont, timer.live.endsAt, timer.live.stamp, timer.live.pausedAt ?? null, timer.live.pausedRemain ?? null]);
     if (countdownSentRef.current === sig) return;
     countdownSentRef.current = sig;
     try { console.info('[countdown] push', countdownProof(timer)); } catch {}
@@ -3172,6 +3180,14 @@ export default function App() {
     if (!showOn || showOn === 'both' || showOn === 'stage') {
       sendStageData({ title: '', label: '', text: '', lyric: false, timestamp: liveStamp() }, null);
     }
+  };
+
+  // Reset: re-anchor an on-air countdown to its configured starting duration
+  // (same absolute clock + same output push as Go Live). When idle the preview
+  // already shows the configured duration, so this is a no-op.
+  const resetCountdownLive = () => {
+    if (!countdown?.live) return;
+    fireCountdownLive();
   };
 
   // Booth video → projector. The VideoPanel is the transport master (picture
@@ -3473,6 +3489,7 @@ export default function App() {
     const seq = ++songLoadSeqRef.current;
     const details = repairSongBoxes(await ipcRenderer.invoke('db-get-song-details', id));
     if (!details || seq !== songLoadSeqRef.current) return; // a newer click won
+    liveSongIdRef.current = details.id != null ? details.id : null;
     setActiveSong(details);
     // Browsing rows re-points activeSong without touching the output, so the
     // cue on air can belong to this song even though activeSong pointed
@@ -3654,14 +3671,10 @@ export default function App() {
       const arrObj = item.meta?.arrangement;
       const hasArr = arrObj && ((Array.isArray(arrObj.flow) && arrObj.flow.length) || (Array.isArray(arrObj.order) && arrObj.order.length));
       arrangeRef.current = hasArr ? { itemId: item.id, songId: item.content, arr: arrObj } : null;
-      if (activeCue && activeCue.id !== 'clear') {
-        // Output already shows something: stage this song's background first.
-        // A black/cleared output just loads the song, as before.
-        stageSongBackground(item.content);
-      } else if (window.require) {
-        // Black output: Go means GO — load the song AND fire its title, so
-        // the room sees it at once and the row flips to Stop. (Staging first
-        // only matters when something is already on air to dissolve from.)
+      if (window.require) {
+        // Go means GO: load the song and fire its title straight away, whether
+        // or not something was already on air. The title slide is what the
+        // operator expects Go to show, and the row flips to Stop at once.
         const { ipcRenderer } = window.require('electron');
         const seq = ++songLoadSeqRef.current;
         const details = repairSongBoxes(await ipcRenderer.invoke('db-get-song-details', item.content));
@@ -3673,7 +3686,8 @@ export default function App() {
       }
     } else if (item.item_type === 'media') {
       arrangeRef.current = null;
-      if (activeCue?.id === item.id) return;
+      // Go on a media row always puts that image/video on the wall, even if
+      // the output was already showing it or another song was live.
       fireServiceMediaLive(item);
     } else if (item.item_type === 'medley') {
       arrangeRef.current = null;
@@ -4224,11 +4238,17 @@ export default function App() {
       const mine = s && ((s.cue && s.cue.id === activeCue.id) || (!s.cue && activeCue.id === medleyTitleId(s.songId)));
       if (mine) return items.find(i => i.id === med.itemId) || null;
     }
-    const songRow = () => (activeSong
-      ? items.find(i => i.item_type === 'song' && sameSongId(i.content, activeSong.id))
-      : null) || null;
+    // Which song is on the wall comes from liveSongIdRef (set when a song is
+    // fired), not activeSong: browsing or creating another song must never
+    // move the live Stop badge to a row that is not actually on air.
+    const songRow = () => {
+      const wallSongId = liveSongIdRef.current != null ? liveSongIdRef.current : activeSong?.id;
+      return (wallSongId != null
+        ? items.find(i => i.item_type === 'song' && sameSongId(i.content, wallSongId))
+        : null) || null;
+    };
     // Standby / title slide only ever come from a song.
-    if (activeCue.id === 'standby' || activeCue.id === 'title-card') return songRow();
+    if (activeCue.id === 'standby' || activeCue.id === 'title-card' || activeCue.label === 'Song Title') return songRow();
     const byCue = items.find(i => i.id != null && i.id === activeCue.id);
     if (byCue) return byCue;
     // A song's own verse is on air: still that song's row, not nothing.
@@ -4307,6 +4327,7 @@ export default function App() {
     }
     const bgType = mediaType === 'video' ? 'video' : 'image';
     const slidePayload = { title: item.title, text: '', label: item.subtitle || 'Media', style: { ...stageStyle, backgroundType: bgType, backgroundValue: mediaUrl }, audio: activeSong?.audio_url || null, media: true, timestamp: liveStamp() };
+    liveSongIdRef.current = null;
     setActiveCue({ id: item.id, label: item.subtitle || 'Media', text: '' });
     setSlideTimer({ start: Date.now(), elapsed: 0, duration: 0 });
     setDisplays((prev) => prev.map((d) => (targetedDisplays.includes(d.id) ? { ...d, content: slidePayload } : d)));
@@ -4329,6 +4350,7 @@ export default function App() {
     // go back to the grid instead of walking a dead flow.
     if (item.item_type === 'medley') {
       medleyRef.current = null;
+      liveSongIdRef.current = null;
       setActiveSong(null);
       setActiveCue({ id: 'clear', label: 'Clear', text: '' });
       setSlideTimer({ start: null, elapsed: 0, duration: 0 });
@@ -4344,6 +4366,7 @@ export default function App() {
     if (item.item_type === 'song') {
       // Arrangement session ends with the song — arrows go back to the grid.
       arrangeRef.current = null;
+      liveSongIdRef.current = null;
       setActiveSong(null);
       setActiveCue({ id: 'clear', label: 'Clear', text: '' });
       setSlideTimer({ start: null, elapsed: 0, duration: 0 });
@@ -5135,6 +5158,20 @@ export default function App() {
       // throttle — merge it into the snapshot or the DB keeps the pre-drag one.
       const pending = flushCueThrottle();
       const wasNew = song.id == null;
+      // Organisation guard: a new song that matches an existing title + artist
+      // asks before saving another copy, so the library does not collect
+      // accidental duplicates.
+      if (wasNew) {
+        try {
+          const norm = (x) => String(x || '').trim().toLowerCase();
+          const existing = await ipcRenderer.invoke('db-get-songs', String(song.title || '').trim(), 'All');
+          const hit = Array.isArray(existing) && existing.find((r) => norm(r.title) === norm(song.title) && norm(r.artist) === norm(song.artist));
+          if (hit) {
+            const ok = await appConfirm(`A song titled "${hit.title}"${hit.artist ? ` by ${hit.artist}` : ''} is already in the library.\n\nSave this as another copy?`, { title: 'Possible duplicate song', confirmLabel: 'Save Copy', cancelLabel: 'Cancel' });
+            if (!ok) return;
+          }
+        } catch { /* the duplicate check must never block a save */ }
+      }
       const snap = normalizeSongGeometry(pending ? applyPatchToSnapshot(song, pending.idx, pending.patch, pending.objIdx) : song);
       if (pending) runThrottledPatch(pending.idx, pending.objIdx, pending.patch);
       const editor = useSongEditorStore.getState();
@@ -5409,7 +5446,7 @@ export default function App() {
       countdownSet: (patch) => {
         if (!patch || typeof patch !== 'object') return false;
         const clean = {};
-        for (const k of ['title', 'subtext', 'mode', 'durationSec', 'targetTime', 'showOn', 'overtime', 'titleSize', 'timeSize', 'subtextSize', 'bgType', 'bgValue', 'bgMedia']) {
+        for (const k of ['title', 'subtext', 'mode', 'durationSec', 'targetTime', 'showOn', 'overtime', 'titleSize', 'timeSize', 'subtextSize', 'bgType', 'bgValue', 'bgMedia', 'welcomeOn', 'welcomeText', 'welcomeSize', 'verseOn', 'verseMode', 'verseText', 'verseRef', 'verseSize', 'timeFont', 'titleFont', 'subtextFont', 'welcomeFont', 'verseFont', 'watermark']) {
           if (patch[k] !== undefined) clean[k] = patch[k];
         }
         // `live` never travels in: timing stays owned by Go/Stop.
@@ -5419,6 +5456,7 @@ export default function App() {
         // Media from a paired phone is apply-only: shape-checked, URLs pass
         // through untouched (they already resolve on every surface).
         if (clean.bgMedia !== undefined && (typeof clean.bgMedia !== 'object' || !clean.bgMedia)) delete clean.bgMedia;
+        if (clean.watermark !== undefined && (typeof clean.watermark !== 'object' || !clean.watermark)) delete clean.watermark;
         if (clean.durationSec !== undefined) clean.durationSec = Math.max(0, Math.floor(Number(clean.durationSec) || 0));
         setCountdown((prev) => ({ ...DEFAULT_COUNTDOWN, ...(prev || {}), ...clean }));
         return true;
@@ -5879,9 +5917,23 @@ export default function App() {
         titleSize: Number(countdown.titleSize) || 64,
         timeSize: Number(countdown.timeSize) || 360,
         subtextSize: Number(countdown.subtextSize) || 40,
+        welcomeOn: countdown.welcomeOn !== false,
+        welcomeText: countdown.welcomeText ?? 'Welcome to King of Glory Church!',
+        welcomeSize: Number(countdown.welcomeSize) || 40,
+        verseOn: countdown.verseOn !== false,
+        verseMode: countdown.verseMode === 'manual' ? 'manual' : 'daily',
+        verseText: countdown.verseText || '',
+        verseRef: countdown.verseRef || '',
+        verseSize: Number(countdown.verseSize) || 30,
+        timeFont: countdown.timeFont || '',
+        titleFont: countdown.titleFont || '',
+        subtextFont: countdown.subtextFont || '',
+        welcomeFont: countdown.welcomeFont || '',
+        verseFont: countdown.verseFont || '',
         bgType: countdown.bgType || 'gradient',
         bgValue: countdown.bgValue || '',
         bgMedia: countdown.bgMedia || null,
+        watermark: countdown.watermark || null,
         live: countdown.live ? { endsAt: countdown.live.endsAt ?? null, startedAt: countdown.live.startedAt ?? null, pausedAt: countdown.live.pausedAt ?? null, pausedRemain: countdown.live.pausedRemain ?? null } : null,
         // One-click setups for the phone: name + kind + slide count + the
         // full media object apply needs. Small strings; pushed on change.
@@ -5890,6 +5942,7 @@ export default function App() {
           kind: (t.bgMedia || {}).kind || 'slideshow',
           slides: ((t.bgMedia || {}).images || []).length,
           bgMedia: t.bgMedia || null,
+          config: t.config || null,
         })),
       } : null,
         // Live-output shape for the phone's Outputs tab: global aspect drives
@@ -6375,6 +6428,7 @@ export default function App() {
   // the desktop's current one, without flipping the desktop UI behind it.
   const buildBiblePayload = (src, bgOverride, fmt = bibleFmt, transOverride = null) => {
     const { book, chapter, verse, text, verses } = src || {};
+    const bookIndex = Number(src && src.bookIndex) || null;
     const inList = Array.isArray(verses) && verses.length
       ? verses
       : [{ verse, text: text || '' }];
@@ -6458,6 +6512,7 @@ export default function App() {
       media_url: effectiveBg?.value || null,
       meta: {
         kind: 'bible',
+        bookIndex,
         book,
         chapter,
         verse: first,
@@ -6471,7 +6526,7 @@ export default function App() {
         // switch, format toggle) re-derives from here so rules change
         // instead of stacking. Marked word keys ride along so a live
         // re-style keeps the highlight instead of dropping it.
-        source: { book, chapter, verses: inList, markWords: [...markWords] },
+        source: { bookIndex, book, chapter, verses: inList, markWords: [...markWords] },
       },
     };
     lastBibleRef.current = payload;
@@ -6583,7 +6638,7 @@ export default function App() {
       if (!verses.length) return { error: `No verses ${lo}${hi !== lo ? '-' + hi : ''} in ${res.book} ${res.chapter}.` };
     }
 
-    insertServiceItem(buildBiblePayload({ book: res.book || bookName, chapter: res.chapter || chapter, verses }));
+    insertServiceItem(buildBiblePayload({ bookIndex: res.bookIndex || Number(bookIndex), book: res.book || bookName, chapter: res.chapter || chapter, verses }));
     const first = verses[0].verse;
     const last = verses[verses.length - 1].verse;
     return {
@@ -6624,6 +6679,7 @@ export default function App() {
       if (!verses.length) return { error: `No verses ${lo}${hi !== lo ? '-' + hi : ''} in ${res.book || bookName} ${res.chapter || chapter}.` };
     }
     const payload = buildBiblePayload({
+      bookIndex: res.bookIndex || Number(bookIndex),
       book: res.book || bookName,
       chapter: res.chapter || chapter,
       verses,
@@ -6666,6 +6722,7 @@ export default function App() {
     const verses = Array.isArray(override) ? override : selectedBibleVerses();
     if (!verses.length) return;
     fireBibleLive({
+      bookIndex: bibleChapter.bookIndex ?? bibleSel.bookIndex,
       book: bibleChapter.book,
       chapter: bibleChapter.chapter,
       verses,
@@ -6756,7 +6813,7 @@ export default function App() {
     const target = sectionTitle === '__end__' || sectionTitle == null ? null : sectionTitle;
     if (target && target !== '__start__') setServiceTargetTitle(target);
     queueBibleServiceSlide(
-      { book: bibleChapter.book, chapter: bibleChapter.chapter, verses: m.verses },
+      { bookIndex: bibleChapter.bookIndex ?? bibleSel.bookIndex, book: bibleChapter.book, chapter: bibleChapter.chapter, verses: m.verses },
       target,
     );
   };
@@ -6765,6 +6822,7 @@ export default function App() {
     const verses = selectedBibleVerses();
     if (!verses.length) return;
     queueBibleServiceSlide({
+      bookIndex: bibleChapter.bookIndex ?? bibleSel.bookIndex,
       book: bibleChapter.book,
       chapter: bibleChapter.chapter,
       verses,
@@ -6792,6 +6850,11 @@ export default function App() {
       setBibleChapter(res);
       setBibleSel({ bookIndex: res.bookIndex, bookName: res.book, chapter: res.chapter, totalChapters: res.totalChapters });
       setBibleSelVerses([]);
+      // Quick Access history: newest first, one entry per book + chapter.
+      setBibleRecent((prev) => {
+        const key = `${res.bookIndex}:${res.chapter}`;
+        return [{ bookIndex: res.bookIndex, bookName: res.book, chapter: res.chapter, at: Date.now() }, ...(prev || []).filter((r) => `${r.bookIndex}:${r.chapter}` !== key)].slice(0, 12);
+      });
     }
     return res;
   };
@@ -6810,9 +6873,11 @@ export default function App() {
     await loadBibleChapter(bibleTrans, bibleSel.bookIndex, ch);
   };
 
-  // Verse click modes only update the local selection — nothing hits the
-  // projector until the operator presses "Push to Display" (Live Output panel
-  // or scripture toolbar).
+  // Verse click modes. A plain CLICK is a direct show: the verse is selected
+  // AND sent to the live output in the same tap — the tap is the instruction,
+  // so the operator never has to reach for Push to Display for one verse.
+  // Ctrl/Shift stay selection-only: they build a multi-verse set (fired as one
+  // slide with Push to Display / Enter, or added to the service order).
   const handleBibleVerseClick = (e, v) => {
     if (!bibleChapter) return;
     const num = v.verse;
@@ -6832,6 +6897,15 @@ export default function App() {
     }
     setBibleSelVerses([num]);
     bibleLastVerseRef.current = num;
+    // Keyboard Space on a tile only selects; a mouse/touch click also shows it.
+    if (e && e.type === 'click') {
+      fireBibleLive({
+        bookIndex: bibleChapter.bookIndex ?? bibleSel.bookIndex,
+        book: bibleChapter.book,
+        chapter: bibleChapter.chapter,
+        verses: [{ verse: v.verse, text: v.text }],
+      });
+    }
   };
 
   // Breadcrumb: jump back to the Books root
@@ -6854,14 +6928,97 @@ export default function App() {
     setBibleSel(prev => ({ ...prev, chapter: null }));
   };
 
+  // Translation switch is a TEXT swap, never a navigation reset: the open book
+  // and chapter re-open in the new translation, the same verses stay ticked and
+  // the caret stays put. Only the library catalog reloads for the new abbrev.
   const openBibleTranslation = async (abbrev) => {
+    const keep = (bibleChapter && bibleSel.bookIndex)
+      ? {
+          bookIndex: bibleSel.bookIndex,
+          chapter: bibleChapter.chapter,
+          verses: [...(bibleSelVerses || [])],
+          focused: bibleFocusedVerse,
+          last: bibleLastVerseRef.current,
+        }
+      : null;
     setBibleTrans(abbrev);
     setBibleSearchResults(null);
-    setBibleChapter(null);
-    setBibleSel({ bookIndex: null, bookName: '', chapter: null, totalChapters: 0 });
-    setBibleSelVerses([]);
-    bibleLastVerseRef.current = null;
     await loadBibleBooks(abbrev);
+    if (!keep) return;
+    const res = await loadBibleChapter(abbrev, keep.bookIndex, keep.chapter);
+    if (!res || res.error || !Array.isArray(res.verses)) return;
+    const valid = keep.verses.filter((n) => res.verses.some((v) => v.verse === n));
+    setBibleSelVerses(valid);
+    if (keep.focused != null && res.verses.some((v) => v.verse === keep.focused)) setBibleFocusedVerse(keep.focused);
+    bibleLastVerseRef.current = keep.last;
+  };
+
+  // Open a passage in the Scripture workspace WITHOUT touching the service
+  // order: book + chapter are read in the current translation and the given
+  // verses are ticked (and scrolled to). Shared by the sidebar Service Order
+  // list, Quick Access recents and any "go to passage" caller.
+  const openBiblePassage = async ({ bookIndex = 0, bookName = '', chapter = 0, verses = null, abbrev = '' }) => {
+    if (!window.require || !chapter) return false;
+    // A saved service passage keeps the translation it was built in. Open it
+    // in that translation when it is installed, so localized book names (e.g.
+    // "Mga Taga-Efeso") resolve even when the Scripture tab is on another one.
+    let useTrans = bibleTrans;
+    let books = (bibleBooks && bibleBooks.books) || null;
+    const wantAbbrev = String(abbrev || '').trim();
+    if (wantAbbrev && wantAbbrev.toLowerCase() !== String(bibleTrans || '').toLowerCase()) {
+      const probe = await loadBibleBooks(wantAbbrev);
+      if (probe && Array.isArray(probe.books) && !probe.error) {
+        useTrans = wantAbbrev;
+        books = probe.books;
+        setBibleTrans(wantAbbrev);
+      }
+    }
+    if (!books) {
+      const loaded = await loadBibleBooks(useTrans);
+      books = loaded && loaded.books ? loaded.books : null;
+    }
+    let idx = Number(bookIndex) || 0;
+    if (bookName) {
+      const want = String(bookName).trim().toLowerCase();
+      const hit = (books || []).find((b) => String(b.nr) === String(idx)
+        || String(b.name || '').toLowerCase() === want
+        || String(b.abbr || '').toLowerCase() === want);
+      if (hit) idx = hit.nr;
+    }
+    if (!idx) return false;
+    setBibleSearchResults(null);
+    setBibleFocusedVerse(null);
+    const res = await loadBibleChapter(useTrans, idx, Number(chapter));
+    if (!res || res.error || !Array.isArray(res.verses)) return false;
+    const wanted = Array.isArray(verses)
+      ? verses.map(Number).filter((n) => res.verses.some((v) => v.verse === n))
+      : [];
+    setBibleSelVerses(wanted);
+    const focusVerse = wanted[0] ?? null;
+    setBibleFocusedVerse(focusVerse);
+    bibleLastVerseRef.current = focusVerse;
+    setDockTab('scripture');
+    // The reader itself scrolls the focused verse into view after the deferred
+    // workspace tab has mounted (see the follow-scroll effect in CenterWorkspace).
+    return true;
+  };
+
+  // Sidebar click on a scripture already in the service order: jump to its
+  // book + chapter and light its verse(s). The order itself is untouched.
+  const openBibleServiceItem = async (item) => {
+    if (!item) return false;
+    const meta = (item.meta && typeof item.meta === 'object') ? item.meta : ((item.scripture && item.scripture.meta) || {});
+    const src = (meta.source && Array.isArray(meta.source.verses)) ? meta.source.verses : [];
+    const verses = src.length
+      ? src.map((v) => Number(v.verse)).filter((n) => Number.isFinite(n))
+      : (meta.verse != null ? [Number(meta.verse)] : []);
+    return openBiblePassage({
+      bookIndex: Number(meta.bookIndex) || Number(src.bookIndex) || 0,
+      bookName: meta.book || src.book || '',
+      chapter: Number(meta.chapter) || Number(src.chapter) || 0,
+      abbrev: meta.translation || meta.abbrev || '',
+      verses,
+    });
   };
 
   const downloadBible = async (abbrev) => {
@@ -7312,7 +7469,7 @@ export default function App() {
     startBoxDrag, onStagePointerMove, endBoxDrag, ToolbarBtn, cueLyricStyle, handleSaveSong,
     isSongDraftDirty, clearSongDraft, openEditorOn,
     previewAnimation,
-    fireCountdownLive, stopCountdownLive, pauseCountdownLive, resumeCountdownLive, fireVideoLive, fireOverlay, clearOverlay, liveOverlay, countdown, setCountdown, cdTemplates, setCdTemplates, sameSongId, clearWorkspace,
+    fireCountdownLive, stopCountdownLive, pauseCountdownLive, resumeCountdownLive, resetCountdownLive, fireVideoLive, fireOverlay, clearOverlay, liveOverlay, countdown, setCountdown, cdTemplates, setCdTemplates, sameSongId, clearWorkspace,
     sermon, sermonLoad, sermonSetLayer, sermonNav, sermonGoto, sermonClose, sermonShots, outputLayers,
     handleDeleteSong, handleToggleFavorite, handleExport, handleImport, serviceSections, resolveBg, appConfirm, appAlert,
     activeSlideIndex, groupLabels, slideGrid, renderSlideFace, applyMediaToActiveSong, importMediaAsset, removeMediaAsset,
@@ -7321,6 +7478,7 @@ export default function App() {
     fireBibleLive, fireBibleSelectionLive, queueBibleSelection, requestBibleQueue, loadBibleBooks, loadBibleChapter, selectBibleBook,
     selectBibleChapter, handleBibleVerseClick, resetBibleToBooks, resetBibleToBook, openBibleTranslation, downloadBible,
     deleteBibleTranslation, resolveBibleReference, searchBibleKeywords, bibleActiveEntry, bibleInstalledLib,
+    bibleRecent, openBiblePassage, openBibleServiceItem,
     bibleLibQueryTrim, bibleLibFiltered, bibleAllBooks, bibleOtCount, bibleNtCount, bibleFilteredBooks, bibleStep,
     deleteSavedService, shellOpenDataFolder, dockItems, handleDockSelect, handleNewSong,
     leftContent, monitorContent, renderOutputPreview, DEFAULT_BOX,

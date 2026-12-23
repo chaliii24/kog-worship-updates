@@ -82,6 +82,9 @@ import {
   deleteQuickReply,
   cleanupOldMessages,
   deleteAllMessages,
+  saveMediaTeamMessage,
+  getMediaTeamMessages,
+  deleteMediaTeamMessage,
 } from './database.js';
 import { createLanServer } from './lanServer.js';
 import { status as decklinkStatus, listDevices as decklinkListDevices, start as decklinkStart, stop as decklinkStop } from './decklink.js';
@@ -3407,6 +3410,11 @@ ipcMain.handle('db-get-presentation', (event, id) => getPresentationDetails(id))
 ipcMain.handle('db-save-presentation', (event, deck) => savePresentation(deck));
 ipcMain.handle('db-delete-presentation', (event, id) => deletePresentation(id));
 
+// Write to Media Team: notes stored in the app database.
+ipcMain.handle('media-team-send', (event, entry) => saveMediaTeamMessage(entry || {}));
+ipcMain.handle('media-team-list', () => getMediaTeamMessages());
+ipcMain.handle('media-team-delete', (event, id) => { deleteMediaTeamMessage(id); return { ok: true }; });
+
 // ---- Presentation media + export helpers ----
 async function urlToDataUri(url) {
   try {
@@ -4474,6 +4482,33 @@ ipcMain.handle('scripture-delete-bible', (event, abbrev) => {
   if (fs.existsSync(file)) { try { fs.unlinkSync(file); } catch (_) {} }
   bibleCache.delete(abbrev);
   return { ok: true };
+});
+
+// Full Google Fonts family catalog for the Countdown font picker. Fetched
+// once per session through the main process (the renderer cannot read the
+// metadata endpoint directly: it sends no CORS header). The picker has a
+// bundled fallback list, so an offline run still offers its common families.
+let googleFontsCache = null;
+ipcMain.handle('fonts-google-list', async () => {
+  if (googleFontsCache) return googleFontsCache;
+  try {
+    const res = await fetch('https://fonts.google.com/metadata/fonts', {
+      headers: { 'User-Agent': 'KOGWorship/1.0', 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return { error: `Font list failed (HTTP ${res.status})` };
+    const raw = await res.text();
+    const data = JSON.parse(raw.replace(/^\)\]\}'\s*/, ''));
+    const fonts = (data.familyMetadataList || [])
+      .filter((f) => f && f.family && (!Array.isArray(f.subsets) || f.subsets.includes('latin')) && f.category !== 'Icons')
+      .map((f) => ({ family: String(f.family), category: String(f.category || 'sans-serif') }))
+      .sort((a, b) => a.family.localeCompare(b.family));
+    if (!fonts.length) return { error: 'Font list was empty.' };
+    googleFontsCache = { fonts };
+    return googleFontsCache;
+  } catch (e) {
+    return { error: (e && e.message) || 'Could not load the Google Fonts list.' };
+  }
 });
 
 // Books list from an installed translation (66 canonical books, OT first 39)

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { COUNTDOWN_CLOCK_KEY, COUNTDOWN_CLOCK_FRESH_MS, countdownClockTarget } from '../lib/countdownClock';
+import logoImage from '../assets/logo.png';
 
 // Shared countdown renderer: the tab preview, the live-output monitor, the
 // projector window and the stage display all draw from this ONE component, so
@@ -12,7 +13,7 @@ import { COUNTDOWN_CLOCK_KEY, COUNTDOWN_CLOCK_FRESH_MS, countdownClockTarget } f
 // surface derives the same remaining time from Date.now(), so projector,
 // stage and console cannot drift apart no matter when each one repaints.
 export const DEFAULT_COUNTDOWN = {
-  title: 'The service is about to start',
+  title: 'PRAISE AND WORSHIP is about to start',
   subtext: 'Please take your seats',
   mode: 'duration', // duration | target | clock
   durationSec: 310,
@@ -22,13 +23,201 @@ export const DEFAULT_COUNTDOWN = {
   titleSize: 64,
   timeSize: 120,
   subtextSize: 40,
+  // Welcome banner: shown above the timer unless the operator hides it.
+  welcomeOn: true,
+  welcomeText: 'Welcome to King of Glory Church!',
+  welcomeSize: 40,
+  // Text faces (any CSS font stack from FONT_OPTIONS). '' = the default
+  // CMG Sans face, so older saved countdowns keep the exact old look.
+  timeFont: '',
+  titleFont: '',
+  subtextFont: '',
+  welcomeFont: '',
+  verseFont: '',
+  // Daily / manual Bible verse: stored text + reference so every output
+  // renders it without reading the Bible database.
+  verseOn: true,
+  verseMode: 'daily', // daily | manual
+  verseText: '',
+  verseRef: '',
+  verseSize: 30,
   bgType: 'gradient', // color | gradient | animated | media
   bgValue: 'linear-gradient(135deg, #1C1C1E 0%, #166534 55%, #031a0d 100%)',
   // Custom Media mode (bgType 'media'): slideshow carousel and/or loop video.
   // URLs are media:// (persisted to userData, survive restarts) — never bytes.
   // videoAudio (video kind only): { enabled, volume, muted, fadeSec, hasTrack, unsupported }.
   bgMedia: null, // { kind:'slideshow'|'video', images:[], slideSec:5, video:null, loop:true, videoAudio }
+  // Church emblem / watermark. Empty url = the bundled KOG emblem; a picked
+  // logo is stored as a media:// URL (same copy path as countdown media).
+  watermark: { on: true, url: '', pos: 'tl', size: 110, opacity: 92 },
   live: null, // { endsAt, startedAt } while on air (endsAt null = wall clock)
+};
+
+// Countdown typography palette. Stored values are full CSS stacks so older
+// saved countdowns that picked another family keep rendering with it.
+export const COUNTDOWN_FONTS = [
+  { id: 'inter', label: 'Inter', value: "'Inter', 'Inter Variable', system-ui, sans-serif", local: true },
+  { id: 'playfair', label: 'Playfair Display', value: "'Playfair Display', Georgia, 'Times New Roman', serif", local: true },
+  { id: 'oswald', label: 'Oswald', value: "'Oswald', 'Arial Narrow', sans-serif", local: true },
+  { id: 'mono', label: 'JetBrains Mono', value: "'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace", local: true },
+  { id: 'georgia', label: 'Georgia', value: "Georgia, 'Times New Roman', serif", local: true },
+  { id: 'times', label: 'Times New Roman', value: "'Times New Roman', Times, serif", local: true },
+  { id: 'arial', label: 'Arial', value: "Arial, Helvetica, sans-serif", local: true },
+  { id: 'trebuchet', label: 'Trebuchet MS', value: "'Trebuchet MS', Tahoma, sans-serif", local: true },
+  { id: 'impact', label: 'Impact', value: "Impact, Haettenschweiler, 'Arial Narrow Bold', sans-serif", local: true },
+  { id: 'courier', label: 'Courier New', value: "'Courier New', Courier, monospace", local: true },
+];
+
+// Bundled / OS font families that must never trigger a Google Fonts request.
+const LOCAL_FONT_FAMILIES = new Set([
+  'inter', 'inter variable', 'playfair display', 'oswald', 'jetbrains mono',
+  'system-ui', '-apple-system', 'blinkmacsystemfont', 'segoe ui', 'roboto',
+  'arial', 'helvetica', 'arial narrow', 'arial narrow bold', 'georgia',
+  'times new roman', 'times', 'impact', 'haettenschweiler', 'trebuchet ms',
+  'tahoma', 'verdana', 'courier new', 'courier', 'ui-monospace',
+  'cascadia mono', 'consolas', 'sans-serif', 'serif', 'monospace', 'cursive',
+  'fantasy', 'cmg sans', 'cmg sans wide', 'cmg sans caps', 'cmg sans condensed',
+  'cmg sans rounded',
+]);
+
+// Common Google families shipped as the offline fallback for the picker. The
+// panel replaces/extends this with the full catalog from fonts-google-list.
+export const FALLBACK_GOOGLE_FAMILIES = [
+  ['Roboto', 'sans-serif'], ['Open Sans', 'sans-serif'], ['Lato', 'sans-serif'], ['Montserrat', 'sans-serif'],
+  ['Poppins', 'sans-serif'], ['Raleway', 'sans-serif'], ['Nunito', 'sans-serif'], ['Nunito Sans', 'sans-serif'],
+  ['Work Sans', 'sans-serif'], ['DM Sans', 'sans-serif'], ['Manrope', 'sans-serif'], ['Plus Jakarta Sans', 'sans-serif'],
+  ['Barlow', 'sans-serif'], ['Archivo', 'sans-serif'], ['Outfit', 'sans-serif'], ['Sora', 'sans-serif'],
+  ['Space Grotesk', 'sans-serif'], ['Rubik', 'sans-serif'], ['Karla', 'sans-serif'], ['Mulish', 'sans-serif'],
+  ['Quicksand', 'sans-serif'], ['Ubuntu', 'sans-serif'], ['Josefin Sans', 'sans-serif'], ['Lexend', 'sans-serif'],
+  ['Figtree', 'sans-serif'], ['Urbanist', 'sans-serif'], ['Albert Sans', 'sans-serif'], ['Cabin', 'sans-serif'],
+  ['Heebo', 'sans-serif'], ['Hind', 'sans-serif'], ['Kanit', 'sans-serif'], ['Mukta', 'sans-serif'],
+  ['Oxygen', 'sans-serif'], ['PT Sans', 'sans-serif'], ['Source Sans 3', 'sans-serif'], ['Public Sans', 'sans-serif'],
+  ['Red Hat Display', 'sans-serif'], ['Inter Tight', 'sans-serif'], ['Bricolage Grotesque', 'sans-serif'], ['Jost', 'sans-serif'],
+  ['Varela Round', 'sans-serif'], ['Maven Pro', 'sans-serif'], ['Exo 2', 'sans-serif'], ['Titillium Web', 'sans-serif'],
+  ['Fira Sans', 'sans-serif'], ['Signika', 'sans-serif'], ['Overpass', 'sans-serif'], ['Chivo', 'sans-serif'],
+  ['Antonio', 'sans-serif'], ['Teko', 'sans-serif'],
+  ['Bebas Neue', 'display'], ['Anton', 'display'], ['Righteous', 'display'], ['Fredoka', 'display'],
+  ['Comfortaa', 'display'], ['Unbounded', 'display'], ['Syne', 'display'], ['Michroma', 'display'],
+  ['Orbitron', 'display'], ['Audiowide', 'display'], ['Fjalla One', 'display'], ['Staatliches', 'display'],
+  ['Alfa Slab One', 'display'], ['Titan One', 'display'], ['Abril Fatface', 'display'], ['Bungee', 'display'],
+  ['Luckiest Guy', 'display'], ['Russo One', 'display'], ['Black Ops One', 'display'], ['Monoton', 'display'],
+  ['Lobster', 'display'], ['Bangers', 'display'], ['Chewy', 'display'], ['Permanent Marker', 'display'],
+  ['Passion One', 'display'], ['Sedgwick Ave Display', 'display'],
+  ['Cormorant Garamond', 'serif'], ['EB Garamond', 'serif'], ['Libre Baskerville', 'serif'], ['Lora', 'serif'],
+  ['Merriweather', 'serif'], ['Crimson Text', 'serif'], ['Crimson Pro', 'serif'], ['Bitter', 'serif'],
+  ['Spectral', 'serif'], ['Cardo', 'serif'], ['Cinzel', 'serif'], ['Cinzel Decorative', 'serif'],
+  ['DM Serif Display', 'serif'], ['Fraunces', 'serif'], ['Marcellus', 'serif'], ['Prata', 'serif'],
+  ['Bodoni Moda', 'serif'], ['Noto Serif', 'serif'], ['PT Serif', 'serif'], ['Source Serif 4', 'serif'],
+  ['Domine', 'serif'], ['Newsreader', 'serif'], ['Young Serif', 'serif'],
+  ['Dancing Script', 'handwriting'], ['Great Vibes', 'handwriting'], ['Pacifico', 'handwriting'], ['Caveat', 'handwriting'],
+  ['Satisfy', 'handwriting'], ['Allura', 'handwriting'], ['Alex Brush', 'handwriting'], ['Parisienne', 'handwriting'],
+  ['Kaushan Script', 'handwriting'], ['Sacramento', 'handwriting'], ['Shadows Into Light', 'handwriting'], ['Indie Flower', 'handwriting'],
+  ['Amatic SC', 'handwriting'], ['Cookie', 'handwriting'], ['Marck Script', 'handwriting'], ['Pinyon Script', 'handwriting'],
+  ['Tangerine', 'handwriting'], ['Berkshire Swash', 'handwriting'], ['Yellowtail', 'handwriting'],
+  ['Roboto Mono', 'monospace'], ['Fira Code', 'monospace'], ['Source Code Pro', 'monospace'], ['Space Mono', 'monospace'],
+  ['IBM Plex Mono', 'monospace'], ['Courier Prime', 'monospace'], ['Share Tech Mono', 'monospace'], ['VT323', 'monospace'],
+  ['Major Mono Display', 'monospace'], ['DM Mono', 'monospace'], ['Inconsolata', 'monospace'], ['Ubuntu Mono', 'monospace'],
+].map(([family, category]) => ({ family, category }));
+
+const FONT_GENERIC_FALLBACK = {
+  serif: "Georgia, 'Times New Roman', serif",
+  monospace: "ui-monospace, 'Cascadia Mono', Consolas, monospace",
+  handwriting: 'cursive',
+};
+export const googleFontStack = (family, category = 'sans-serif') => {
+  const fam = String(family || '').trim();
+  if (!fam) return COUNTDOWN_FONTS[0].value;
+  const fb = FONT_GENERIC_FALLBACK[String(category || '').toLowerCase()] || "'Inter', 'Inter Variable', system-ui, sans-serif";
+  return `'${fam}', ${fb}`;
+};
+export const googleFontEntry = (family, category = 'sans-serif') => {
+  const fam = String(family || '').trim();
+  return { id: `g:${fam}`, label: fam, value: googleFontStack(fam, category), google: fam, category: category || 'sans-serif' };
+};
+export const countdownFontFamilyName = (value) => {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  const first = v.split(',')[0].trim();
+  return first.replace(/^['"]|['"]$/g, '').trim();
+};
+
+// One place that resolves a saved countdown font into a CSS font-family.
+// Empty/unset uses the role fallback (JetBrains Mono for the timer, Inter for
+// text), so existing countdowns adopt the new palette without a migration.
+export const countdownFontEntry = (value, fallbackId = 'inter') => {
+  const v = String(value || '');
+  const hit = COUNTDOWN_FONTS.find((f) => f.value === v || f.id === v || f.label === v);
+  return hit || COUNTDOWN_FONTS.find((f) => f.id === fallbackId) || COUNTDOWN_FONTS[0];
+};
+export const countdownFontId = (value, fallbackId = 'inter') => {
+  const v = String(value || '');
+  if (!v) return countdownFontEntry('', fallbackId).id;
+  const hit = COUNTDOWN_FONTS.find((f) => f.value === v || f.id === v || f.label === v);
+  if (hit) return hit.id;
+  const fam = countdownFontFamilyName(v);
+  return fam ? `g:${fam}` : countdownFontEntry('', fallbackId).id;
+};
+export const countdownFont = (value, fallbackId = 'inter') => {
+  const v = String(value || '');
+  if (!v) return countdownFontEntry('', fallbackId).value;
+  const hit = COUNTDOWN_FONTS.find((f) => f.value === v || f.id === v || f.label === v);
+  return hit ? hit.value : v;
+};
+
+// Load a Google font family into THIS document on demand. Every Electron
+// window is its own document, so the countdown renderer calls this itself
+// (preview, projector, stage and phone all get the picked face). Bundled and
+// OS families are skipped; a link is added once per family per document.
+export const ensureCountdownFont = (value, doc) => {
+  const d = doc || (typeof document !== 'undefined' ? document : null);
+  if (!d || !d.head) return;
+  const fam = countdownFontFamilyName(value);
+  if (!fam || LOCAL_FONT_FAMILIES.has(fam.toLowerCase())) return;
+  const slug = fam.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  if (d.querySelector(`link[data-kog-cfont="${slug}"]`)) return;
+  const link = d.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(fam).replace(/%20/g, '+')}&display=swap`;
+  link.setAttribute('data-kog-cfont', slug);
+  d.head.appendChild(link);
+};
+export const ensureCountdownFonts = (timer, doc) => {
+  const t = timer || {};
+  [
+    countdownFont(t.timeFont, 'mono'), countdownFont(t.titleFont), countdownFont(t.subtextFont),
+    countdownFont(t.welcomeFont), countdownFont(t.verseFont),
+  ].forEach((v) => ensureCountdownFont(v, doc));
+};
+
+// Merged raw watermark settings (top-level + legacy bgMedia.watermark).
+export const countdownWatermarkCfg = (timer) => {
+  const t = timer || {};
+  const base = { ...DEFAULT_COUNTDOWN.watermark, ...(t.watermark || {}) };
+  const legacy = t.bgMedia && t.bgMedia.watermark;
+  if (legacy && legacy.url && !(t.watermark && t.watermark.url)) {
+    return { ...base, url: legacy.url, pos: legacy.pos || base.pos, size: legacy.size ?? base.size, opacity: legacy.opacity ?? base.opacity };
+  }
+  return base;
+};
+export const resolveCountdownWatermark = (timer) => {
+  const w = countdownWatermarkCfg(timer);
+  const custom = !!w.url;
+  const size = Math.min(400, Math.max(32, Number.isFinite(Number(w.size)) ? Number(w.size) : 110));
+  const opacity = Math.min(100, Math.max(10, Number.isFinite(Number(w.opacity)) ? Number(w.opacity) : 92)) / 100;
+  return { on: w.on !== false, url: w.on !== false ? (w.url || logoImage) : null, pos: w.pos || 'tl', size, opacity, custom };
+};
+const emblemImgStyle = (wm, k, fluid) => {
+  const pad = 24 * k;
+  const q = fluid ? '3.33cqh' : pad;
+  const corner = { tl: { top: q, left: q }, tr: { top: q, right: q }, bl: { bottom: q, left: q }, br: { bottom: q, right: q } }[wm.pos] || { top: q, left: q };
+  return {
+    position: 'absolute', zIndex: 2,
+    width: fluid ? `calc(${wm.size} * 100cqh / 720)` : wm.size * k,
+    height: fluid ? `calc(${wm.size} * 100cqh / 720)` : wm.size * k,
+    objectFit: wm.custom ? 'cover' : 'contain',
+    borderRadius: wm.custom ? '50%' : '18%',
+    opacity: wm.opacity, pointerEvents: 'none', ...corner,
+  };
 };
 
 // Animated gradient loops: layered radial blobs drifting on a dark base.
@@ -322,13 +511,25 @@ export function TimerFace({ timer, scale = 1, fluid = false, surface = 'preview'
     const id = setInterval(() => setTick((x) => x + 1), 500);
     return () => clearInterval(id);
   }, [ticking, t.live && t.live.endsAt, t.mode]);
+  // Make sure every picked face is requested in this window (preview, live
+  // output, stage and phone are separate documents).
+  const fontSig = [t.timeFont, t.titleFont, t.subtextFont, t.welcomeFont, t.verseFont].map(String).join('|');
+  useEffect(() => { ensureCountdownFonts(t); }, [fontSig]); // eslint-disable-line react-hooks/exhaustive-deps
   const { display, suffix, over, remaining } = computeCountdown(t, Date.now());
   const k = Number(scale) || 1;
   // Final-5-seconds urgency: red time with a small shake on every surface.
   // Transform-only (GPU-cheap), and it self-clears at zero / on stop.
   const urgent = !over && remaining != null && remaining <= 5000 && remaining > 0;
   const timeColor = (over && t.overtime) || urgent ? '#FF4545' : '#ffffff';
-  const face = "'CMG Sans', system-ui, sans-serif";
+  const timeFace = countdownFont(t.timeFont, 'mono');
+  const titleFace = countdownFont(t.titleFont);
+  const subtextFace = countdownFont(t.subtextFont);
+  const welcomeFace = countdownFont(t.welcomeFont);
+  const verseFace = countdownFont(t.verseFont);
+  // Welcome message + Bible verse overlays (shared by every layout below).
+  const welcome = t.welcomeOn !== false ? String(t.welcomeText ?? DEFAULT_COUNTDOWN.welcomeText).trim() : '';
+  const verseText = t.verseOn !== false ? String(t.verseText || '').trim() : '';
+  const verseRef = t.verseOn !== false ? String(t.verseRef || '').trim() : '';
   const anim = t.bgType === 'animated' ? animatedPresetOf(t.bgValue) : null;
   // Custom Media mode: Lower Third Ticker layout — media fills the top, the
   // timer rides a fixed black banner at the bottom. Empty media falls back
@@ -364,26 +565,23 @@ export function TimerFace({ timer, scale = 1, fluid = false, surface = 'preview'
       <VideoTimerSurface timer={t} media={media} mediaEpoch={mediaEpoch} frameStyle={frameStyle} scale={k} fluid={fluid} surface={surface} phase={vphase} />
     );
   }
-  // Slideshow watermark (logo badge): pinned to a frame corner over the
-  // picture, like a broadcast bug. Slideshow only.
-  const wm = mediaOn && media.kind !== 'video' ? (media.watermark || null) : null;
-  const wmOn = !!(wm && wm.url);
-  const wmSize = Math.min(400, Math.max(32, Number.isFinite(Number(wm?.size)) ? Number(wm.size) : 160));
-  const wmOpacity = Math.min(100, Math.max(10, Number.isFinite(Number(wm?.opacity)) ? Number(wm.opacity) : 100)) / 100;
-  const wmPad = 24 * k;
-  const wmCorner = { tl: { top: wmPad, left: wmPad }, tr: { top: wmPad, right: wmPad }, bl: { bottom: wmPad, left: wmPad }, br: { bottom: wmPad, right: wmPad } }[wm?.pos] || { top: wmPad, left: wmPad };
+  // Church emblem / watermark: pinned to a frame corner on EVERY background
+  // (color, gradient, animated, slideshow and video). Empty url = bundled logo.
+  const wm = resolveCountdownWatermark(t);
+  const wmOn = !!(wm.on && wm.url);
   // Fluid sizing (previews): every size expressed against the box height, so
   // the face fills ANY aspect — 16:9, ultrawide walls, phone minis — with
   // identical proportions. Fixed contexts (projector, stage, phone) keep
   // exact px sizing (fluid defaults off).
   const fh = (px) => (fluid ? `calc(${px} * 100cqh / 720)` : `${px * k}px`);
-  const wmQ = fluid ? '3.33cqh' : wmPad;
-  const wmCornerF = { tl: { top: wmQ, left: wmQ }, tr: { top: wmQ, right: wmQ }, bl: { bottom: wmQ, left: wmQ }, br: { bottom: wmQ, right: wmQ } }[wm?.pos] || { top: wmQ, left: wmQ };
   if (mediaOn) {
     const bannerH = fluid ? fh(170) : `${170 * k}px`;
-    const tTitle = Math.min(t.titleSize, 30);
-    const tTime = Math.min(t.timeSize, 100);
-    const tSub = Math.min(t.subtextSize, 22);
+    // With the welcome line inside the banner the timer shrinks a little so
+    // all four lines still fit the fixed black strip.
+    const tWelcome = Math.min(t.welcomeSize, welcome ? 22 : 28);
+    const tTitle = Math.min(t.titleSize, welcome ? 24 : 30);
+    const tTime = Math.min(t.timeSize, welcome ? 74 : 100);
+    const tSub = Math.min(t.subtextSize, welcome ? 18 : 22);
     return (
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', background: '#000', overflow: 'hidden', boxSizing: 'border-box' }}>
         <style>{'@keyframes kogUrgencyShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}'}</style>
@@ -403,28 +601,39 @@ export function TimerFace({ timer, scale = 1, fluid = false, surface = 'preview'
               src={wm.url}
               alt=""
               draggable={false}
-              title="Slideshow watermark"
-              style={{ position: 'absolute', zIndex: 2, width: fluid ? `calc(${wmSize} * 100cqh / 720)` : wmSize * k, height: fluid ? `calc(${wmSize} * 100cqh / 720)` : wmSize * k, borderRadius: '50%', objectFit: 'cover', opacity: wmOpacity, pointerEvents: 'none', ...(fluid ? wmCornerF : wmCorner) }}
+              title="Church emblem"
+              style={emblemImgStyle(wm, k, fluid)}
             />
+          )}
+          {verseText && (
+            <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 2, padding: fluid ? `0 calc(40 * 100cqh / 720) calc(12 * 100cqh / 720)` : `0 ${40 * k}px ${12 * k}px`, background: 'linear-gradient(to top, rgba(0,0,0,0.74), rgba(0,0,0,0))', textAlign: 'center' }}>
+              <div style={{ fontFamily: verseFace, fontSize: fluid ? `calc(${t.verseSize} * 100cqh / 720)` : Math.max(8, t.verseSize * k), fontWeight: 600, color: '#ffffff', lineHeight: 1.35, textShadow: '0 2px 12px rgba(0,0,0,0.6)' }}>{verseText}</div>
+              {verseRef ? (
+                <div style={{ fontFamily: verseFace, fontSize: fluid ? `calc(${Math.max(16, t.verseSize * 0.62)} * 100cqh / 720)` : Math.max(7, Math.max(16, t.verseSize * 0.62) * k), fontWeight: 800, color: '#FFD166', marginTop: fluid ? 'calc(2 * 100cqh / 720)' : 2 * k, letterSpacing: '0.05em', textTransform: 'uppercase' }}>{verseRef}</div>
+              ) : null}
+            </div>
           )}
         </div>
         <div style={{ height: bannerH, flexShrink: 0, background: '#000', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: fluid ? 'calc(3 * 100cqh / 720)' : 3 * k, padding: fluid ? '0 3.33cqh' : `0 ${24 * k}px`, boxSizing: 'border-box', overflow: 'hidden' }}>
-          {t.title ? (
-            <div style={{ fontFamily: face, fontSize: fluid ? `calc(${tTitle} * 100cqh / 720)` : Math.max(8, tTitle * k), fontWeight: 700, color: '#ffffff', textAlign: 'center', lineHeight: 1.15, textShadow: '0 4px 24px rgba(0,0,0,0.55)', maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</div>
+          {welcome ? (
+            <div style={{ fontFamily: welcomeFace, fontSize: fluid ? `calc(${tWelcome} * 100cqh / 720)` : Math.max(8, tWelcome * k), fontWeight: 700, color: '#FFD166', textAlign: 'center', lineHeight: 1.15, maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{welcome}</div>
           ) : null}
-          <div style={{ fontFamily: face, fontSize: fluid ? `calc(${tTime} * 100cqh / 720)` : Math.max(12, tTime * k), fontWeight: 800, color: timeColor, lineHeight: 1, letterSpacing: '0.01em', textShadow: '0 6px 40px rgba(0,0,0,0.55)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', animation: urgent ? 'kogUrgencyShake 0.4s ease-in-out infinite' : undefined }}>
+          {t.title ? (
+            <div style={{ fontFamily: titleFace, fontSize: fluid ? `calc(${tTitle} * 100cqh / 720)` : Math.max(8, tTitle * k), fontWeight: 700, color: '#ffffff', textAlign: 'center', lineHeight: 1.15, textShadow: '0 4px 24px rgba(0,0,0,0.55)', maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</div>
+          ) : null}
+          <div style={{ fontFamily: timeFace, fontSize: fluid ? `calc(${tTime} * 100cqh / 720)` : Math.max(12, tTime * k), fontWeight: 800, color: timeColor, lineHeight: 1, letterSpacing: '0.01em', textShadow: '0 6px 40px rgba(0,0,0,0.55)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', animation: urgent ? 'kogUrgencyShake 0.4s ease-in-out infinite' : undefined }}>
             {display}
             {suffix ? <span style={{ fontSize: '0.22em', fontWeight: 700, marginLeft: '0.25em', verticalAlign: 'baseline', opacity: 0.85 }}>{suffix}</span> : null}
           </div>
           {t.subtext ? (
-            <div style={{ fontFamily: face, fontSize: fluid ? `calc(${tSub} * 100cqh / 720)` : Math.max(7, tSub * k), fontWeight: 600, color: 'rgba(255,255,255,0.78)', textAlign: 'center', lineHeight: 1.3, textShadow: '0 2px 16px rgba(0,0,0,0.55)', maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.subtext}</div>
+            <div style={{ fontFamily: subtextFace, fontSize: fluid ? `calc(${tSub} * 100cqh / 720)` : Math.max(7, tSub * k), fontWeight: 600, color: 'rgba(255,255,255,0.78)', textAlign: 'center', lineHeight: 1.3, textShadow: '0 2px 16px rgba(0,0,0,0.55)', maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.subtext}</div>
           ) : null}
         </div>
       </div>
     );
   }
   return (
-    <div style={{ position: 'absolute', inset: 0, background: anim ? anim.base : (t.bgValue || '#000'), display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: fluid ? 'calc(10 * 100cqh / 720)' : 10 * k, overflow: 'hidden', boxSizing: 'border-box', padding: fluid ? 'calc(24 * 100cqh / 720)' : 24 * k }}>
+    <div style={{ position: 'absolute', inset: 0, background: anim ? anim.base : (t.bgValue || '#000'), display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: fluid ? 'calc(10 * 100cqh / 720)' : 10 * k, overflow: 'hidden', boxSizing: 'border-box', padding: fluid ? 'calc(24 * 100cqh / 720)' : 24 * k, paddingBottom: verseText ? (fluid ? 'calc(112 * 100cqh / 720)' : 112 * k) : undefined }}>
       <style>{'@keyframes kogUrgencyShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}@keyframes kogDrift{from{transform:translate(var(--kog-dx-neg,0px),var(--kog-dy-neg,0px))}to{transform:translate(var(--kog-dx,0px),var(--kog-dy,0px))}}'}</style>
       {anim && anim.blobs.map((b, i) => (
         <div
@@ -444,15 +653,27 @@ export function TimerFace({ timer, scale = 1, fluid = false, surface = 'preview'
           }}
         />
       ))}
-      {t.title ? (
-        <div style={{ position: 'relative', zIndex: 1, fontFamily: face, fontSize: fluid ? `calc(${t.titleSize} * 100cqh / 720)` : Math.max(8, t.titleSize * k), fontWeight: 700, color: '#ffffff', textAlign: 'center', lineHeight: 1.15, textShadow: '0 4px 24px rgba(0,0,0,0.55)', maxWidth: '100%' }}>{t.title}</div>
+      {wmOn && <img src={wm.url} alt="" draggable={false} title="Church emblem" style={emblemImgStyle(wm, k, fluid)} />}
+      {welcome ? (
+        <div style={{ position: 'relative', zIndex: 1, fontFamily: welcomeFace, fontSize: fluid ? `calc(${t.welcomeSize} * 100cqh / 720)` : Math.max(8, t.welcomeSize * k), fontWeight: 700, color: '#FFD166', textAlign: 'center', lineHeight: 1.2, letterSpacing: '0.01em', textShadow: '0 4px 24px rgba(0,0,0,0.55)', maxWidth: '100%' }}>{welcome}</div>
       ) : null}
-      <div style={{ position: 'relative', zIndex: 1, fontFamily: face, fontSize: fluid ? `calc(${t.timeSize} * 100cqh / 720)` : Math.max(12, t.timeSize * k), fontWeight: 800, color: timeColor, lineHeight: 1, letterSpacing: '0.01em', textShadow: '0 6px 40px rgba(0,0,0,0.55)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', animation: urgent ? 'kogUrgencyShake 0.4s ease-in-out infinite' : undefined }}>
+      {t.title ? (
+        <div style={{ position: 'relative', zIndex: 1, fontFamily: titleFace, fontSize: fluid ? `calc(${t.titleSize} * 100cqh / 720)` : Math.max(8, t.titleSize * k), fontWeight: 700, color: '#ffffff', textAlign: 'center', lineHeight: 1.15, textShadow: '0 4px 24px rgba(0,0,0,0.55)', maxWidth: '100%' }}>{t.title}</div>
+      ) : null}
+      <div style={{ position: 'relative', zIndex: 1, fontFamily: timeFace, fontSize: fluid ? `calc(${t.timeSize} * 100cqh / 720)` : Math.max(12, t.timeSize * k), fontWeight: 800, color: timeColor, lineHeight: 1, letterSpacing: '0.01em', textShadow: '0 6px 40px rgba(0,0,0,0.55)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', animation: urgent ? 'kogUrgencyShake 0.4s ease-in-out infinite' : undefined }}>
         {display}
         {suffix ? <span style={{ fontSize: '0.22em', fontWeight: 700, marginLeft: '0.25em', verticalAlign: 'baseline', opacity: 0.85 }}>{suffix}</span> : null}
       </div>
       {t.subtext ? (
-        <div style={{ position: 'relative', zIndex: 1, fontFamily: face, fontSize: fluid ? `calc(${t.subtextSize} * 100cqh / 720)` : Math.max(7, t.subtextSize * k), fontWeight: 600, color: 'rgba(255,255,255,0.78)', textAlign: 'center', lineHeight: 1.3, textShadow: '0 2px 16px rgba(0,0,0,0.55)', maxWidth: '100%' }}>{t.subtext}</div>
+        <div style={{ position: 'relative', zIndex: 1, fontFamily: subtextFace, fontSize: fluid ? `calc(${t.subtextSize} * 100cqh / 720)` : Math.max(7, t.subtextSize * k), fontWeight: 600, color: 'rgba(255,255,255,0.78)', textAlign: 'center', lineHeight: 1.3, textShadow: '0 2px 16px rgba(0,0,0,0.55)', maxWidth: '100%' }}>{t.subtext}</div>
+      ) : null}
+      {verseText ? (
+        <div style={{ position: 'absolute', left: 0, right: 0, bottom: fluid ? 'calc(20 * 100cqh / 720)' : 20 * k, zIndex: 1, padding: fluid ? `0 calc(48 * 100cqh / 720)` : `0 ${48 * k}px`, textAlign: 'center' }}>
+          <div style={{ fontFamily: verseFace, fontSize: fluid ? `calc(${t.verseSize} * 100cqh / 720)` : Math.max(8, t.verseSize * k), fontWeight: 600, color: 'rgba(255,255,255,0.94)', lineHeight: 1.4, textShadow: '0 2px 14px rgba(0,0,0,0.6)' }}>{verseText}</div>
+          {verseRef ? (
+            <div style={{ fontFamily: verseFace, fontSize: fluid ? `calc(${Math.max(16, t.verseSize * 0.62)} * 100cqh / 720)` : Math.max(7, Math.max(16, t.verseSize * 0.62) * k), fontWeight: 800, color: '#FFD166', marginTop: fluid ? 'calc(3 * 100cqh / 720)' : 3 * k, letterSpacing: '0.06em', textTransform: 'uppercase' }}>{verseRef}</div>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -675,6 +896,8 @@ function VideoTimerSurface({ timer, media, mediaEpoch, frameStyle, scale, fluid,
     }
   }, [audible, baseVol, fadeSec, remaining, paused]);
 
+  const wmV = resolveCountdownWatermark(timer);
+  const wmK = Number(scale) || 1;
   return (
     <div style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden', boxSizing: 'border-box' }}>
       {/* ONE video element for the whole countdown: keyed on src + start
@@ -692,7 +915,18 @@ function VideoTimerSurface({ timer, media, mediaEpoch, frameStyle, scale, fluid,
         loop={media.loop !== false}
         style={{ ...frameStyle }}
       />
+      {wmV.on && wmV.url && <img src={wmV.url} alt="" draggable={false} title="Church emblem" style={emblemImgStyle(wmV, wmK, fluid)} />}
       <VideoTimerOverlay timer={timer} scale={scale} fluid={fluid} phase={phase} />
+      {/* Daily / manual verse while a video countdown runs: a steady caption
+          at the bottom of the frame, under the moving timer. */}
+      {timer.verseOn !== false && String(timer.verseText || '').trim() ? (
+        <div style={{ position: 'absolute', left: 0, right: 0, bottom: fluid ? 'calc(22 * 100cqh / 720)' : 22 * scale, zIndex: 2, padding: fluid ? `0 calc(56 * 100cqh / 720)` : `0 ${56 * scale}px`, textAlign: 'center', pointerEvents: 'none' }}>
+          <div style={{ fontFamily: countdownFont(timer.verseFont), fontSize: fluid ? `calc(${Number(timer.verseSize) || 30} * 100cqh / 720)` : `${(Number(timer.verseSize) || 30) * scale}px`, fontWeight: 600, color: '#ffffff', lineHeight: 1.4, textShadow: '0 2px 16px rgba(0,0,0,0.7)' }}>{String(timer.verseText).trim()}</div>
+          {String(timer.verseRef || '').trim() ? (
+            <div style={{ fontFamily: countdownFont(timer.verseFont), fontSize: fluid ? `calc(${Math.max(16, (Number(timer.verseSize) || 30) * 0.62)} * 100cqh / 720)` : `${Math.max(16, (Number(timer.verseSize) || 30) * 0.62) * scale}px`, fontWeight: 800, color: '#FFD166', letterSpacing: '0.06em', textTransform: 'uppercase', marginTop: 3 }}>{String(timer.verseRef).trim()}</div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -831,13 +1065,17 @@ function VideoTimerOverlay({ timer, scale, fluid, phase }) {
   const k = Number(scale) || 1;
   const px = Math.max(12, Math.min(720, Number(t.timeSize) || 360));
   const fontSize = fluid ? `calc(${px} * 100cqh / 720)` : `${px * k}px`;
-  const face = "'CMG Sans', system-ui, sans-serif";
+  const timeFace = countdownFont(t.timeFont, 'mono');
+  const titleFace = countdownFont(t.titleFont);
+  const subtextFace = countdownFont(t.subtextFont);
+  const welcomeFace = countdownFont(t.welcomeFont);
   // Title / subtext keep their content in video mode, but they ride the
   // CENTER phases only — in the corner the timer stands alone like a
   // broadcast bug. Absolutely positioned so a long line never widens the
   // timer box (which would skew the corner anchor).
   const capGap = fluid ? 'calc(8 * 100cqh / 720)' : `${8 * k}px`;
-  const cap = (sizePx) => ({
+  const welcomeLine = t.welcomeOn !== false ? String(t.welcomeText ?? DEFAULT_COUNTDOWN.welcomeText).trim() : '';
+  const cap = (sizePx, face) => ({
     position: 'absolute', left: '50%', transform: 'translateX(-50%)',
     fontFamily: face, maxWidth: '60ch', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
     fontSize: fluid ? `calc(${sizePx} * 100cqh / 720)` : Math.max(8, sizePx * k),
@@ -853,20 +1091,27 @@ function VideoTimerOverlay({ timer, scale, fluid, phase }) {
       transition={transition}
       style={{ position: 'absolute', zIndex: 3, pointerEvents: 'none', textAlign: 'center', whiteSpace: 'nowrap', willChange: 'transform, opacity, left, top' }}
     >
-      {t.title ? (
-        <div style={{ ...cap(t.titleSize), bottom: `calc(100% + ${capGap})` }}>{t.title}</div>
+      {(welcomeLine || t.title) ? (
+        <div style={{ position: 'absolute', bottom: `calc(100% + ${capGap})`, left: '50%', transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: fluid ? 'calc(4 * 100cqh / 720)' : `${4 * k}px`, opacity: corner ? 0 : 1, transition: 'opacity 0.35s ease', whiteSpace: 'nowrap' }}>
+          {welcomeLine ? (
+            <div style={{ ...cap(t.welcomeSize, welcomeFace), position: 'static', left: 'auto', bottom: 'auto', transform: 'none', color: '#FFD166' }}>{welcomeLine}</div>
+          ) : null}
+          {t.title ? (
+            <div style={{ ...cap(t.titleSize, titleFace), position: 'static', left: 'auto', bottom: 'auto', transform: 'none' }}>{t.title}</div>
+          ) : null}
+        </div>
       ) : null}
       <motion.div
         key={pulseSec != null ? `pulse${pulseSec}` : 'pulse-idle'}
         initial={pulseSec != null ? { scale: 1.07 } : false}
         animate={{ scale: 1 }}
         transition={{ type: 'spring', stiffness: 360, damping: 16, mass: 0.5 }}
-        style={{ display: 'inline-block', fontFamily: face, fontSize, fontWeight: 800, color: '#ffffff', lineHeight: 1, letterSpacing: '0.01em', fontVariantNumeric: 'tabular-nums', textShadow: '0 0 26px rgba(255,255,255,0.30), 0 4px 30px rgba(0,0,0,0.65)' }}
+        style={{ display: 'inline-block', fontFamily: timeFace, fontSize, fontWeight: 800, color: '#ffffff', lineHeight: 1, letterSpacing: '0.01em', fontVariantNumeric: 'tabular-nums', textShadow: '0 0 26px rgba(255,255,255,0.30), 0 4px 30px rgba(0,0,0,0.65)' }}
       >
         {display}
       </motion.div>
       {t.subtext ? (
-        <div style={{ ...cap(t.subtextSize), top: `calc(100% + ${capGap})` }}>{t.subtext}</div>
+        <div style={{ ...cap(t.subtextSize, subtextFace), top: `calc(100% + ${capGap})` }}>{t.subtext}</div>
       ) : null}
     </motion.div>
   );

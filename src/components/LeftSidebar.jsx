@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Plus, Search, ChevronRight, ChevronDown, ChevronUp, Trash2, Star, Clock, Edit3, Image as ImageIcon, Video, Folder, FileText, Sparkles, Monitor, Download, Upload, Images, PanelLeftClose, PanelLeftOpen, Music, MonitorPlay, Pencil, BookOpen, Link2, ListMusic, Home, Presentation, Film, Timer, Settings, Clapperboard, Mic, Radio } from 'lucide-react';
+import { Plus, Search, X, ChevronRight, ChevronDown, ChevronUp, Trash2, Star, Clock, Edit3, Image as ImageIcon, Video, Folder, FileText, Sparkles, Monitor, Download, Upload, Images, PanelLeftClose, PanelLeftOpen, Music, MonitorPlay, Pencil, BookOpen, Link2, ListMusic, Home, Presentation, Film, Timer, Settings, Clapperboard, Mic, Radio } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { ROW_KIND, iconHue } from '../lib/icons';
@@ -205,6 +205,10 @@ export default function LeftSidebar() {
     bibleBooks,
     loadBibleBooks,
     bibleTrans,
+    bibleChapter,
+    bibleRecent,
+    openBiblePassage,
+    openBibleServiceItem,
     addScriptureToPlan,
     sameSongId
   } = app;
@@ -219,6 +223,9 @@ export default function LeftSidebar() {
   const [exportMode, setExportMode] = useState(false);
   const [exportSel, setExportSel] = useState([]);
   const [exportMsg, setExportMsg] = useState(null);
+  // YouTube-style song search: suggestions drop down while typing, Enter opens
+  // the top match, Esc closes or clears, and the X wipes the query in one tap.
+  const [songSearchFocus, setSongSearchFocus] = useState(false);
   const toggleExportSel = (id) => {
     setExportMsg(null);
     setExportSel((prev) => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
@@ -983,7 +990,7 @@ export default function LeftSidebar() {
                         ? `Following the song editor's sequence (${rowSeq.length} section${rowSeq.length === 1 ? '' : 's'}) — click to override it for this row`
                         : 'Custom play order for this song';
                   return (
-                    <div key={`i-${ri}`} className="row svc-item" data-drop-idx={row.idx} data-selected={selectedRow ? '1' : '0'} data-live={isLive ? '1' : '0'} draggable onDragStart={(e) => { internalDrag.current = true; e.dataTransfer.setData('text/plain', JSON.stringify({ kind: 'reorder', from: row.idx })); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => { internalDrag.current = false; setDrop(null, null); }} onClick={() => { if (row.item.item_type === 'song') selectSong(row.item.content); else if (isLive) return; else fireServiceItemLive(row.item); }} title="Drag to reorder · click to go live" style={{ boxShadow: dropRow === row.idx ? '0 0 0 2px rgba(255,184,0,0.6)' : 'none' }}>
+                    <div key={`i-${ri}`} className="row svc-item" data-drop-idx={row.idx} data-selected={selectedRow ? '1' : '0'} data-live={isLive ? '1' : '0'} draggable onDragStart={(e) => { internalDrag.current = true; e.dataTransfer.setData('text/plain', JSON.stringify({ kind: 'reorder', from: row.idx })); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => { internalDrag.current = false; setDrop(null, null); }} onClick={() => { if (row.item.item_type === 'song') selectSong(row.item.content); else if (isLive) return; else { const isBible = !!(row.item.meta && row.item.meta.kind === 'bible'); fireServiceItemLive(row.item); if (isBible) openBibleServiceItem(row.item); } }} title="Drag to reorder · click to go live" style={{ boxShadow: dropRow === row.idx ? '0 0 0 2px rgba(255,184,0,0.6)' : 'none' }}>
                       {isLive && <div style={{ position: 'absolute', left: 0, top: 4, bottom: 4, width: 3, borderRadius: 3, background: 'var(--kog-success)' }} />}
                       <span className="svc-index">{isLive ? '▶' : itemNum}</span>
                       <span className="svc-kind" style={{ color: rowIconColor }}>{icon}</span>
@@ -998,7 +1005,7 @@ export default function LeftSidebar() {
                         {isLive ? (
                           <button onClick={(e) => { e.stopPropagation(); stopServiceItemLive(row.item); }} title="Stop — take this item off air" style={{ background: 'rgba(255,69,69,0.16)', border: '1px solid rgba(255,69,69,0.55)', color: 'var(--kog-error)', borderRadius: 5, fontSize: 10, fontWeight: 700, padding: '2px 7px', cursor: 'pointer' }}>■ Stop</button>
                         ) : (
-                          <button onClick={(e) => { e.stopPropagation(); fireServiceItemLive(row.item); }} title="Go live" style={{ background: 'var(--kog-accent)', border: '1px solid var(--kog-accent)', color: '#1C1C1E', borderRadius: 5, fontSize: 10, fontWeight: 800, padding: '2px 7px', cursor: 'pointer' }}>Go</button>
+                          <button onClick={(e) => { e.stopPropagation(); fireServiceItemLive(row.item); if (isScripture) openBibleServiceItem(row.item); }} title={isScripture ? 'Go live and open in Scripture' : 'Go live'} style={{ background: 'var(--kog-accent)', border: '1px solid var(--kog-accent)', color: '#1C1C1E', borderRadius: 5, fontSize: 10, fontWeight: 800, padding: '2px 7px', cursor: 'pointer' }}>Go</button>
                         )}
                         {(row.item.item_type === 'song' || row.item.item_type === 'medley') && (
                           <button onClick={(e) => { e.stopPropagation(); openMedleyForRow(row.item, row.idx); }} title={row.item.item_type === 'medley' ? 'Edit medley links' : 'Link songs into a medley'} style={{ background: 'transparent', border: '1px solid var(--ui-border)', color: row.item.item_type === 'medley' ? '#FFC72C' : C.faint, padding: '2px 5px', borderRadius: 5, cursor: 'pointer', display: 'flex', alignItems: 'center' }}><Link2 size={11} /></button>
@@ -1029,7 +1036,52 @@ export default function LeftSidebar() {
             <div style={{ padding: '8px 10px', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
               <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
                 <Search size={13} color="var(--ui-faint)" style={{ position: 'absolute', left: 9, top: 7, pointerEvents: 'none' }} />
-                <input id="song-search-input" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search songs…" style={{ width: '100%', boxSizing: 'border-box', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--ui-border)', borderRadius: 9, padding: '6px 8px 6px 27px', color: 'var(--ui-text)', fontSize: 12, outline: 'none' }} />
+                <input
+                  id="song-search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onFocus={() => setSongSearchFocus(true)}
+                  onBlur={() => setTimeout(() => setSongSearchFocus(false), 140)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') { if (searchQuery) setSearchQuery(''); setSongSearchFocus(false); e.currentTarget.blur(); }
+                    if (e.key === 'Enter' && searchQuery.trim() && songs.length) { e.preventDefault(); const top = songs[0]; setSearchQuery(top.title || ''); setSongSearchFocus(false); if (top.id != null) selectSong(top.id); }
+                  }}
+                  placeholder="Search songs, artists, lyrics…"
+                  style={{ width: '100%', boxSizing: 'border-box', background: 'rgba(255,255,255,0.04)', border: '1px solid ' + (songSearchFocus ? 'rgba(255,184,0,0.55)' : 'var(--ui-border)'), borderRadius: 9, padding: '6px 26px 6px 27px', color: 'var(--ui-text)', fontSize: 12, outline: 'none' }}
+                />
+                {searchQuery ? (
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => { setSearchQuery(''); const el = document.getElementById('song-search-input'); if (el) el.focus(); }}
+                    title="Clear search"
+                    aria-label="Clear search"
+                    style={{ position: 'absolute', right: 5, top: 5, width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', border: 'none', color: 'var(--ui-faint)', cursor: 'pointer', padding: 0, borderRadius: 999 }}
+                  ><X size={12} /></button>
+                ) : null}
+                {songSearchFocus && searchQuery.trim() && songs.length ? (
+                  <div style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 45, background: 'var(--ui-elev)', border: '1px solid var(--ui-border2)', borderRadius: 10, boxShadow: '0 16px 40px rgba(0,0,0,0.6)', overflow: 'hidden', padding: 4 }}>
+                    <>
+                        {songs.slice(0, 6).map((s) => (
+                          <button
+                            key={s.id}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => { setSearchQuery(s.title || ''); setSongSearchFocus(false); if (s.id != null) selectSong(s.id); }}
+                            title={`Open ${s.title}`}
+                            style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 7, textAlign: 'left', background: 'transparent', border: 'none', borderRadius: 7, padding: '6px 8px', color: 'var(--ui-text2)', cursor: 'pointer', minWidth: 0 }}
+                          >
+                            <Search size={11} color="var(--ui-faint)" style={{ flexShrink: 0 }} />
+                            <span style={{ minWidth: 0, flex: 1 }}>
+                              <span style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--ui-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.title}</span>
+                              {s.artist ? <span style={{ display: 'block', fontSize: 9.5, color: 'var(--ui-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.artist}</span> : null}
+                            </span>
+                          </button>
+                        ))}
+                        <div style={{ padding: '4px 8px 3px', fontSize: 9.5, fontWeight: 700, color: 'var(--ui-faint)', borderTop: '1px solid var(--ui-border)', marginTop: 3 }}>
+                          {songs.length} result{songs.length === 1 ? '' : 's'} · Enter opens the top match
+                        </div>
+                      </>
+                  </div>
+                ) : null}
               </div>
               <button onClick={(e) => { e.stopPropagation(); handleNewSong(); }} title="New song" style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid var(--ui-border)', color: 'var(--ui-text2)', padding: '4px 10px', borderRadius: 8, fontSize: 10.5, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}><Plus size={12} /> New</button>
               <button onClick={(e) => { e.stopPropagation(); setExportMsg(null); if (exportMode) setExportSel([]); setExportMode(!exportMode); }} title={exportMode ? 'Done selecting' : 'Tick songs to back up for transfer'} style={{ background: exportMode ? 'rgba(255,184,0,0.16)' : 'rgba(255,255,255,0.04)', border: '1px solid ' + (exportMode ? 'rgba(255,184,0,0.5)' : 'var(--ui-border)'), color: exportMode ? '#FFC72C' : 'var(--ui-text2)', padding: '4px 10px', borderRadius: 8, fontSize: 10.5, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>Export</button>
@@ -1192,7 +1244,62 @@ if (dockTab === 'videos') {
       return renderWorkspaceGuide('stage');
     }
     if (dockTab === 'scripture') {
-      return renderWorkspaceGuide('scripture');
+      // Service Order scripture lives here, in the main sidebar, so the reading
+      // area stays full width. Reads activeService.items directly — the order
+      // is never copied or changed by a click.
+      const passages = (activeService?.items || []).filter((it) => it && ((it.meta && it.meta.kind === 'bible') || (it.scripture && it.scripture.meta && it.scripture.meta.kind === 'bible')));
+      return (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 10px 10px 10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px 6px 2px', fontSize: 9.5, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ui-faint)' }}>
+              <span>In Service Order</span>
+              {passages.length ? <span style={{ letterSpacing: 0 }}>{passages.length}</span> : null}
+            </div>
+            {!passages.length ? (
+              <div style={{ padding: '2px 2px', fontSize: 10.5, lineHeight: 1.55, color: 'var(--ui-faint)' }}>No scripture in the Service Order yet. Ticked verses go in with Add to Playlist.</div>
+            ) : (
+              <div style={{ display: 'grid', gap: 4, paddingRight: 2 }}>
+                {passages.map((it, i) => {
+                  const meta = (it.meta && it.meta.kind === 'bible') ? it.meta : ((it.scripture && it.scripture.meta) || {});
+                  const trans = meta.translation ? String(meta.translation).toUpperCase() : '';
+                  const isHere = !!bibleChapter && String(bibleChapter.book || '').toLowerCase() === String(meta.book || '').toLowerCase() && Number(bibleChapter.chapter) === Number(meta.chapter);
+                  return (
+                    <button
+                      key={it.id ?? `svc-scripture-${i}`}
+                      type="button"
+                      onClick={() => openBibleServiceItem(it)}
+                      title={`Open ${it.title || 'this passage'} in the reader — the service order stays as it is`}
+                      style={{ textAlign: 'left', background: isHere ? 'rgba(255,184,0,0.14)' : 'rgba(255,255,255,0.03)', border: '1px solid ' + (isHere ? 'rgba(255,184,0,0.45)' : 'var(--ui-border)'), borderRadius: 8, padding: '6px 8px', cursor: 'pointer', display: 'grid', gap: 2, minWidth: 0 }}
+                    >
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: isHere ? '#FFB800' : 'var(--ui-text2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.title || meta.ref || `${meta.book || ''} ${meta.chapter || ''}`.trim()}</span>
+                      {trans ? <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ui-faint)' }}>{trans}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {(bibleRecent || []).length ? (
+              <div style={{ marginTop: 10 }}>
+                <div style={{ padding: '0 2px 6px 2px', fontSize: 9.5, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ui-faint)' }}>Quick Access</div>
+                <div style={{ display: 'grid', gap: 2 }}>
+                  {(bibleRecent || []).slice(0, 6).map((r) => (
+                    <button
+                      key={`${r.bookIndex}:${r.chapter}`}
+                      type="button"
+                      onClick={() => openBiblePassage({ bookIndex: r.bookIndex, chapter: r.chapter, verses: [] })}
+                      title={`Open ${r.bookName} ${r.chapter}`}
+                      style={{ textAlign: 'left', display: 'flex', alignItems: 'center', gap: 6, background: 'transparent', border: '1px solid transparent', borderRadius: 7, padding: '5px 8px', color: 'var(--ui-text2)', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', minWidth: 0 }}
+                    >
+                      <BookOpen size={11} color="var(--ui-faint)" style={{ flexShrink: 0 }} />
+                      <span style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.bookName} {r.chapter}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      );
     }
 
     if (dockTab === 'calendar') {
